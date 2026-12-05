@@ -1,0 +1,67 @@
+{
+  "dataset_name": "PVDAQ 2107 Cleaned & Quality Flagged",
+  "site_id": 2107,
+  "site_name": "Arbuckle, California",
+  "latitude": 38.9963,
+  "longitude": -122.1341,
+  "dc_capacity_kw": 893.0,
+  "inverter_ac_capacity_kw": 662.4,
+  "tilt_deg": 25.0,
+  "azimuth_deg": 180.0,
+  "unit_verification": {
+    "unit": "kW",
+    "sample_count": 14221,
+    "meter_max_kw": 705.92,
+    "inverters_sum_max_kw": 719.81,
+    "meter_mean_kw": 346.13,
+    "inverters_sum_mean_kw": 351.67,
+    "mean_diff_pct": 1.99,
+    "correlation": 0.9755,
+    "conclusion": "Target unit confirmed as instantaneous power in kW. Energy for 15-min interval is kWh = kW * 0.25."
+  },
+  "deduplication": {
+    "meter": {
+      "raw_rows_2024": 32151,
+      "raw_rows_2025": 67191,
+      "combined_raw": 99342,
+      "duplicates_removed": 29203,
+      "unique_rows": 70139,
+      "min_time_utc": "2024-01-01 08:15:00+00:00",
+      "max_time_utc": "2025-12-31 23:45:00+00:00"
+    },
+    "irradiance": {
+      "raw_rows_2024": 73077,
+      "raw_rows_2025": 105787,
+      "combined_raw": 178864,
+      "duplicates_removed": 66103,
+      "unique_rows": 112761,
+      "min_time_utc": "2024-01-01 08:10:00+00:00",
+      "max_time_utc": "2025-12-31 23:45:00+00:00"
+    },
+    "environment": {
+      "raw_rows_2024": 32128,
+      "raw_rows_2025": 67179,
+      "combined_raw": 99307,
+      "duplicates_removed": 29184,
+      "unique_rows": 70123,
+      "min_time_utc": "2024-01-01 08:15:00+00:00",
+      "max_time_utc": "2025-12-31 23:45:00+00:00"
+    },
+    "total_duplicates_removed": 124490
+  },
+  "sensor_metadata": {
+    "ambient_temperature": "Available (ambient_temperature_o_149575, deg C)",
+    "wind_speed": "Available (wind_speed_o_149576, mph converted to m/s)",
+    "module_temperature": "Absent in physical sensor channels. Cell temperature estimated via pvlib.temperature.faiman(poa, temp_air, wind_speed) open-rack model assumption.",
+    "target_power": "Revenue-grade meter AC output (meter_revenue_grade_ac_output_meter_149578, kW)"
+  },
+  "total_15m_rows": 70143,
+  "valid_train_rows": 13244,
+  "offline_anomaly_rows": 18549,
+  "stale_anomaly_rows": 20827,
+  "date_range_utc": {
+    "start": "2024-01-01 08:15:00+00:00",
+    "end": "2025-12-31 23:45:00+00:00"
+  },
+  "generated_at": "2026-12-05T06:43:30.851269"
+}
