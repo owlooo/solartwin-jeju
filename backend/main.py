@@ -370,11 +370,29 @@ async def stream_agent_analysis(req: AgentAnalyzeStreamRequest):
 
 
 # ---------------------------------------------------------------------------
-# 7. Static Files (Frontend Production Build)
+# 7. Static Files & SPA Fallback (Frontend Production Build for Single Container Cloud Run)
 # ---------------------------------------------------------------------------
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 if FRONTEND_DIST.exists():
-    app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")
+    from fastapi.responses import FileResponse
+
+    assets_dir = FRONTEND_DIST / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa_or_static(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API route not found")
+        
+        target_file = FRONTEND_DIST / full_path
+        if target_file.is_file():
+            return FileResponse(target_file)
+        
+        index_file = FRONTEND_DIST / "index.html"
+        if index_file.exists():
+            return FileResponse(index_file)
+        raise HTTPException(status_code=404, detail="Frontend index.html not found")
 else:
     logger.info("frontend/dist not found. Running in API-only mode.")
 

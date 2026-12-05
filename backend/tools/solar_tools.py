@@ -366,7 +366,7 @@ def calculate_operational_loss_revenue_tool(
 ) -> Dict[str, Any]:
     """
     Calculates deterministic financial revenue loss in KRW resulting from operational downtime or clipping anomalies.
-    Applies standard Jeju market rate: SMP + (REC / 1000 * REC_weight).
+    Applies standard Jeju market rate: SMP (137 KRW/kWh) + (REC 73,000 KRW / 1000 * 1.2) = 224.6 KRW/kWh.
     
     Args:
         daily_loss_kwh: Daily ungenerated energy in kWh
@@ -386,7 +386,8 @@ def calculate_operational_loss_revenue_tool(
         "daily_revenue_loss_krw": daily_revenue_loss_krw,
         "total_revenue_loss_krw": total_revenue_loss_krw,
         "thirty_day_projected_loss_krw": thirty_day_projected_loss_krw,
-        "outage_days": outage_days
+        "outage_days": outage_days,
+        "reference_currency_note": "미국 PVDAQ 2107 실측 손실량에 제주 시장 기준가를 적용한 참고 환산치"
     }
 
     if tool_context is not None and hasattr(tool_context, "state"):
@@ -399,44 +400,55 @@ def analyze_inverter_fault_mitigation_tool(
     anomaly_type: str = "inverter_offline",
     fault_point_count: int = 17,
     peak_poa_wm2: float = 950.0,
+    daily_loss_kwh: Optional[float] = None,
     tool_context: Optional[ToolContext] = None
 ) -> Dict[str, Any]:
     """
     Provides deterministic engineering diagnosis and physical mitigation recommendations
-    for solar plant anomalies (inverter offline, sensor stale, severe residual deviation).
+    for solar plant anomalies based on pvanalytics flag types, actual detected fault point counts,
+    and measured energy loss. Strictly avoids any arbitrary device numbers or ungrounded assumptions.
     
     Args:
         anomaly_type: Type of anomaly detected ('inverter_offline', 'stale_sensor', 'power_degradation')
         fault_point_count: Number of 15-minute intervals affected
         peak_poa_wm2: Peak plane-of-array irradiance during fault
+        daily_loss_kwh: Measured generation loss in kWh (optional)
     """
     fault_duration_hours = round(fault_point_count * 0.25, 2)
+    
+    # Retrieve loss from state if not provided
+    if daily_loss_kwh is None and tool_context is not None and hasattr(tool_context, "state"):
+        daily_loss_kwh = tool_context.state.get("daily_loss_kwh")
+
     recommendations = []
 
     if anomaly_type == "inverter_offline":
         recommendations = [
-            "Inspect DC disconnect switches and string combiner box fuses.",
-            "Verify AC circuit breaker trip logs at ABB TRIO inverter bank.",
-            f"Cross-check thermal derating sensors under peak irradiance ({peak_poa_wm2} W/m²).",
-            "Perform insulation resistance test (Megger test) on DC string cables."
+            f"현장 인버터 인입 DC 스위치 및 스트링 접속반 퓨즈 단선 점검 (감지 구간: {fault_point_count}포인트, {fault_duration_hours}시간 지속)",
+            "인버터 AC 메인 배선용 차단기 트립 로그 및 인버터 내부 알람 이벤트 확인",
+            f"피크 일사량({peak_poa_wm2:.1f} W/m²) 조건 하 인버터 내부 온도 상승(Thermal Derating) 및 냉각 팬 정상 동작 점검",
+            "DC 스트링 절연저항(Megger) 측정 및 지락 사고(Ground Fault) 여부 확인"
         ]
     elif anomaly_type == "stale_sensor":
         recommendations = [
-            "Check RS-485 Modbus RTU communication loop for signal termination issues.",
-            "Verify pyranometer calibration and cleanse optical dome from soiling/dust.",
-            "Inspect data logger gateway buffer and NTP time synchronization."
+            f"센서 RS-485 통신 루프 및 신호 종단 저항 점검 ({fault_point_count}개 연속 고정값 감지)",
+            "일사계 수광부 표면 오염/결빙 세척 및 영점/수평도 보정 점검",
+            "현장 데이터 수집 게이트웨이(RTU) 통신 버퍼 상태 및 타임스탬프 동기화 확인"
         ]
-    else: # power_degradation
+    else:  # power_degradation
+        loss_desc = f" (측정 손실량: {daily_loss_kwh:.1f} kWh)" if daily_loss_kwh is not None else ""
         recommendations = [
-            "Perform drone thermal imaging (IR) survey to detect module bypass diode failures or hot spots.",
-            "Verify string voltage open-circuit (Voc) symmetry across parallel strings.",
-            "Inspect for severe surface soiling or partial vegetation shading."
+            f"적외선(IR) 열화상 촬영을 통한 모듈 바이패스 다이오드 단락 및 핫스팟 정밀 탐지{loss_desc}",
+            "인접 스트링 간 개방전압(Voc) 및 동작전압(Vmp) 불평형(Mismatch) 계측",
+            "태양광 모듈 표면 국소 오염(Soiling) 및 주변 장애물에 의한 부분 음영 영향 점검"
         ]
 
     result = {
         "anomaly_type": anomaly_type,
         "fault_duration_hours": fault_duration_hours,
+        "fault_point_count": fault_point_count,
         "peak_poa_wm2": peak_poa_wm2,
+        "daily_loss_kwh": daily_loss_kwh,
         "urgency_level": "HIGH" if fault_duration_hours >= 2.0 else "MEDIUM",
         "engineering_recommendations": recommendations
     }
