@@ -1,8 +1,8 @@
-import React, { useState, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useRef, useCallback, Suspense, lazy } from 'react';
 import { Header, ActivePage } from './components/Header';
 import { OnboardingWizard, WizardStep } from './components/OnboardingWizard';
-import { JejuSiteConfig } from './data/jejuConfig';
-import { PhysicalSimulationResponse } from './types/api';
+import { FeaturedParcelItem, ParcelPackResponse } from './types/api';
+import { fetchFeaturedParcels, packParcel } from './api/client';
 
 const RiskReportView = lazy(() =>
   import('./components/views/RiskReportView').then((m) => ({ default: m.RiskReportView }))
@@ -13,29 +13,133 @@ const ValidationReportView = lazy(() =>
   }))
 );
 
+const DEFAULT_FEATURED_PNU = '5011025929104430000';
+
 export const App: React.FC = () => {
   const [activePage, setActivePage] = useState<ActivePage>('wizard');
   const [wizardStep, setWizardStep] = useState<WizardStep>(1);
-  const [selectedSiteId, setSelectedSiteId] = useState<JejuSiteConfig['id']>('jeju_gyorae');
+
+  const [featuredParcels, setFeaturedParcels] = useState<FeaturedParcelItem[]>([]);
+  const [selectedPnu, setSelectedPnu] = useState<string>(DEFAULT_FEATURED_PNU);
+  const [packResult, setPackResult] = useState<ParcelPackResponse | null>(null);
+  const [packLoading, setPackLoading] = useState<boolean>(false);
+  const [packError, setPackError] = useState<string | null>(null);
+
   const [selectedStrategyId, setSelectedStrategyId] = useState<'strategy_a' | 'strategy_b'>(
     'strategy_a'
   );
-
-  // Persisted simulation state so navigating to/from expert reports keeps Step 3 intact
   const [tiltDeg, setTiltDeg] = useState<number>(25);
   const [azimuthDeg, setAzimuthDeg] = useState<number>(180);
-  const [simA, setSimA] = useState<PhysicalSimulationResponse | null>(null);
-  const [simB, setSimB] = useState<PhysicalSimulationResponse | null>(null);
+  const [boundarySetbackM, setBoundarySetbackM] = useState<number>(1.5);
+
+  const packAbortRef = useRef<AbortController | null>(null);
+
+  const runPackForPnu = useCallback(
+    async (
+      pnu: string,
+      opts: { tilt_deg?: number; azimuth_deg?: number; boundary_setback_m?: number } = {}
+    ) => {
+      if (packAbortRef.current) {
+        packAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      packAbortRef.current = controller;
+
+      setSelectedPnu(pnu);
+      setPackLoading(true);
+      setPackError(null);
+
+      try {
+        const res = await packParcel(
+          pnu,
+          {
+            tilt_deg: opts.tilt_deg ?? 25,
+            azimuth_deg: opts.azimuth_deg ?? 180,
+            boundary_setback_m: opts.boundary_setback_m ?? 1.5,
+          },
+          controller.signal
+        );
+        setPackResult(res);
+        if (res.is_under_90kw_parcel) {
+          setSelectedStrategyId('strategy_a');
+        }
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') {
+          setPackError(err?.message || '필지 정보를 불러오는 중 오류가 발생했습니다.');
+        }
+      } finally {
+        if (packAbortRef.current === controller) {
+          setPackLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  // Initial load: fetch 3 verified featured parcels & pack the first one immediately
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const data = await fetchFeaturedParcels();
+        if (!mounted) return;
+        setFeaturedParcels(data.items);
+        const initialPnu = data.items[0]?.pnu || DEFAULT_FEATURED_PNU;
+        runPackForPnu(initialPnu, { tilt_deg: 25, azimuth_deg: 180, boundary_setback_m: 1.5 });
+      } catch (err) {
+        console.error('Failed to load featured parcels:', err);
+        if (mounted) {
+          runPackForPnu(DEFAULT_FEATURED_PNU, {
+            tilt_deg: 25,
+            azimuth_deg: 180,
+            boundary_setback_m: 1.5,
+          });
+        }
+      }
+    })();
+
+    return () => {
+      mounted = false;
+      if (packAbortRef.current) {
+        packAbortRef.current.abort();
+      }
+    };
+  }, [runPackForPnu]);
+
+  const handleSelectParcel = (pnu: string) => {
+    setTiltDeg(25);
+    setAzimuthDeg(180);
+    setBoundarySetbackM(1.5);
+    setSelectedStrategyId('strategy_a');
+    runPackForPnu(pnu, { tilt_deg: 25, azimuth_deg: 180, boundary_setback_m: 1.5 });
+  };
+
+  const handleRecalculatePacking = (
+    nextTilt: number,
+    nextAzimuth: number,
+    nextSetback: number
+  ) => {
+    setTiltDeg(nextTilt);
+    setAzimuthDeg(nextAzimuth);
+    setBoundarySetbackM(nextSetback);
+    if (selectedPnu) {
+      runPackForPnu(selectedPnu, {
+        tilt_deg: nextTilt,
+        azimuth_deg: nextAzimuth,
+        boundary_setback_m: nextSetback,
+      });
+    }
+  };
 
   const handleResetWizard = () => {
     setActivePage('wizard');
     setWizardStep(1);
-    setSelectedSiteId('jeju_gyorae');
     setSelectedStrategyId('strategy_a');
     setTiltDeg(25);
     setAzimuthDeg(180);
-    setSimA(null);
-    setSimB(null);
+    setBoundarySetbackM(1.5);
+    const firstPnu = featuredParcels[0]?.pnu || DEFAULT_FEATURED_PNU;
+    runPackForPnu(firstPnu, { tilt_deg: 25, azimuth_deg: 180, boundary_setback_m: 1.5 });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -57,20 +161,21 @@ export const App: React.FC = () => {
           <OnboardingWizard
             step={wizardStep}
             onStepChange={setWizardStep}
-            selectedSiteId={selectedSiteId}
-            onSelectSiteId={setSelectedSiteId}
+            featuredParcels={featuredParcels}
+            selectedPnu={selectedPnu}
+            packResult={packResult}
+            packLoading={packLoading}
+            packError={packError}
+            onSelectParcel={handleSelectParcel}
             selectedStrategyId={selectedStrategyId}
             onSelectStrategyId={setSelectedStrategyId}
             tiltDeg={tiltDeg}
             onTiltDegChange={setTiltDeg}
             azimuthDeg={azimuthDeg}
             onAzimuthDegChange={setAzimuthDeg}
-            simA={simA}
-            simB={simB}
-            onSimResults={(a, b) => {
-              setSimA(a);
-              setSimB(b);
-            }}
+            boundarySetbackM={boundarySetbackM}
+            onBoundarySetbackMChange={setBoundarySetbackM}
+            onRecalculatePacking={handleRecalculatePacking}
             onNavigateReport={handleNavigate}
           />
         )}
@@ -96,8 +201,8 @@ export const App: React.FC = () => {
 
       <footer className="border-t border-slate-200/80 bg-white py-6 text-xs text-slate-400">
         <div className="max-w-5xl mx-auto px-5 sm:px-6 flex flex-wrap items-center justify-between gap-3">
-          <span>SolarTwin JEJU · 제주 태양광 투자 의사결정 시뮬레이터</span>
-          <span>제주 TMY 물리 시뮬레이션 · PVDAQ 2107 실측 검증 · 결정론적 재무 엔진</span>
+          <span>SolarTwin JEJU · 제주 연속지적도 기반 태양광 투자 의사결정 시뮬레이터</span>
+          <span>BigQuery GIS 887,823필지 · Shapely 비정형 패킹 · PVDAQ 2107 실측 검증</span>
         </div>
       </footer>
     </div>

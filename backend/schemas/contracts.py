@@ -40,6 +40,8 @@ class PhysicalSimulationRequest(BaseModel):
     smp_krw_per_kwh: float = Field(default=137.0)
     rec_krw_per_rec: float = Field(default=73_000.0)
     rec_weight: float = Field(default=1.2)
+    custom_lat: Optional[float] = Field(default=None, ge=-90.0, le=90.0, description="Optional custom parcel latitude (EPSG:4326)")
+    custom_lon: Optional[float] = Field(default=None, ge=-180.0, le=180.0, description="Optional custom parcel longitude (EPSG:4326)")
 
 
 class CurtailmentScenarioItem(BaseModel):
@@ -154,3 +156,63 @@ class AgentEventPayload(BaseModel):
     author: str = Field(description="Agent or system author")
     timestamp: str
     data: Dict[str, Any]
+
+
+# --- Phase 5-1: Jeju Cadastral Parcel Search & Irregular Polygon Packing ---
+class ParcelSearchItem(BaseModel):
+    pnu: str
+    full_address: str
+    eupmyeondong: str
+    jibun_norm: str
+    jimok: str
+    area_sqm: float
+    centroid_lat: float
+    centroid_lon: float
+
+
+class ParcelSearchResponse(BaseModel):
+    query: str
+    count: int
+    used_search_index: bool
+    items: List[ParcelSearchItem]
+
+
+class FeaturedParcelItem(ParcelSearchItem):
+    label: str
+    region_label: str
+    tagline: str
+    nearest_preset_id: str
+
+
+class FeaturedParcelsResponse(BaseModel):
+    items: List[FeaturedParcelItem]
+
+
+class ParcelPackRequest(BaseModel):
+    tilt_deg: float = Field(default=25.0, ge=0.0, le=60.0)
+    azimuth_deg: float = Field(default=180.0, ge=90.0, le=270.0)
+    boundary_setback_m: float = Field(default=1.5, ge=0.0, le=10.0)
+
+
+class NearestWeatherInfo(BaseModel):
+    preset_id: str
+    preset_name: str
+    distance_km: float
+
+
+class ParcelPackResponse(BaseModel):
+    parcel: ParcelSearchItem
+    parcel_geojson: Dict[str, Any]
+    usable_polygon_geojson: Dict[str, Any]
+    nearest_weather: NearestWeatherInfo
+    feasible: bool
+    infeasible_reason: Optional[str] = None
+    is_under_90kw_parcel: bool
+    boundary_setback_m: float
+    tilt_deg: float
+    azimuth_deg: float
+    row_pitch_m: float
+    packing_a: Optional[Dict[str, Any]] = None
+    packing_b: Optional[Dict[str, Any]] = None
+    simulation_a: Optional[PhysicalSimulationResponse] = None
+    simulation_b: Optional[PhysicalSimulationResponse] = None

@@ -31,10 +31,26 @@ from backend.schemas.contracts import (
     MonitorReplayResponse,
     MonitorReplayItem,
     AnomalyWindowItem,
-    AgentAnalyzeStreamRequest
+    AgentAnalyzeStreamRequest,
+    ParcelSearchItem,
+    ParcelSearchResponse,
+    FeaturedParcelItem,
+    FeaturedParcelsResponse,
+    ParcelPackRequest,
+    NearestWeatherInfo,
+    ParcelPackResponse,
 )
 from backend.engines.physics import simulate_jeju_preset_system
 from backend.engines.finance import analyze_jeju_business_feasibility
+from backend.engines.parcel_packing import (
+    pack_solar_modules_in_parcel,
+    find_nearest_jeju_weather_preset,
+)
+from backend.services.parcel_service import (
+    FEATURED_PARCELS,
+    search_jeju_parcels,
+    get_parcel_with_geometry_by_pnu,
+)
 from backend.tools.solar_tools import (
     get_model_validation_benchmark_tool,
     query_pvdaq_anomalies_and_loss_tool,
@@ -152,59 +168,68 @@ def get_presets() -> PresetsResponse:
     )
 
 
-# ---------------------------------------------------------------------------
-# 3. Deterministic Physical & Financial Simulation (Screen 1, Ultra-Fast <100ms, NO LLM)
-# ---------------------------------------------------------------------------
-@app.post("/api/simulate/design", response_model=PhysicalSimulationResponse, summary="Instant deterministic design & curtailment simulation")
-def simulate_design(req: PhysicalSimulationRequest) -> PhysicalSimulationResponse:
-    """
-    Computes exact physical generation via pvlib and financial returns (NPV, IRR, Payback)
-    across 0%, 5%, and 10% curtailment scenarios in <100ms.
-    Strictly deterministic - does NOT call any LLM or external network APIs.
-    """
-    # 1. Lookup site coordinates
-    coords = {
-        "jeju_gyorae": (33.4351, 126.6886, "조천읍 교래리 중산간"),
-        "jeju_haengwon": (33.5574, 126.8090, "구좌읍 행원리 동북부 해안"),
-        "jeju_susan": (33.4467, 126.8803, "성산읍 수산리 동부 내륙")
-    }
-    lat, lon, site_name = coords.get(req.preset_id, coords["jeju_gyorae"])
+_WEATHER_CACHE: Dict[str, pd.DataFrame] = {}
 
-    # 2. Load weather dataframe
-    weather_file = PRESETS_DIR / f"jeju_weather_{req.preset_id}.parquet"
+
+def _load_weather_df(preset_id: str) -> pd.DataFrame:
+    if preset_id in _WEATHER_CACHE:
+        return _WEATHER_CACHE[preset_id]
+    weather_file = PRESETS_DIR / f"jeju_weather_{preset_id}.parquet"
     if not weather_file.exists():
         weather_file = PRESETS_DIR / "jeju_weather_jeju_gyorae.parquet"
-    weather_df = pd.read_parquet(weather_file)
+    df = pd.read_parquet(weather_file)
+    _WEATHER_CACHE[preset_id] = df
+    return df
 
-    # 3. Deterministic pvlib simulation
+
+def _run_simulation_core(
+    *,
+    preset_id: str,
+    site_name: str,
+    lat: float,
+    lon: float,
+    weather_preset_id: str,
+    tilt_deg: float,
+    azimuth_deg: float,
+    module_count: int,
+    module_watt: float,
+    inverter_ac_kw: float,
+    capex_krw: float,
+    annual_opex_krw: float,
+    discount_rate: float = 0.05,
+    project_years: int = 20,
+    smp_krw_per_kwh: float = 137.0,
+    rec_krw_per_rec: float = 73_000.0,
+    rec_weight: float = 1.2,
+) -> PhysicalSimulationResponse:
+    weather_df = _load_weather_df(weather_preset_id)
+
     phys_res = simulate_jeju_preset_system(
         lat=lat,
         lon=lon,
-        tilt_deg=req.tilt_deg,
-        azimuth_deg=req.azimuth_deg,
-        module_count=req.module_count,
-        module_watt=req.module_watt,
-        inverter_ac_kw=req.inverter_ac_kw,
-        weather_df=weather_df
+        tilt_deg=tilt_deg,
+        azimuth_deg=azimuth_deg,
+        module_count=module_count,
+        module_watt=module_watt,
+        inverter_ac_kw=inverter_ac_kw,
+        weather_df=weather_df,
     )
 
-    # 4. Deterministic business & curtailment analysis
     fin_res = analyze_jeju_business_feasibility(
-        module_count=req.module_count,
-        module_watt=req.module_watt,
+        module_count=module_count,
+        module_watt=module_watt,
         annual_unconstrained_generation_kwh=phys_res["annual_generation_kwh"],
-        capex_krw=req.capex_krw,
-        annual_opex_krw=req.annual_opex_krw,
-        discount_rate=req.discount_rate,
-        project_years=req.project_years,
+        capex_krw=capex_krw,
+        annual_opex_krw=annual_opex_krw,
+        discount_rate=discount_rate,
+        project_years=project_years,
         revenue_mode="merchant",
-        smp_krw_per_kwh=req.smp_krw_per_kwh,
-        rec_krw_per_rec=req.rec_krw_per_rec,
-        rec_weight=req.rec_weight,
-        curtailment_scenarios=[0.0, 0.05, 0.10]
+        smp_krw_per_kwh=smp_krw_per_kwh,
+        rec_krw_per_rec=rec_krw_per_rec,
+        rec_weight=rec_weight,
+        curtailment_scenarios=[0.0, 0.05, 0.10],
     )
 
-    # 5. Format curtailment scenario list
     curtailment_items = []
     scenarios_list = fin_res.get("scenarios", fin_res.get("curtailment_scenarios", []))
     for sc in scenarios_list:
@@ -218,14 +243,14 @@ def simulate_design(req: PhysicalSimulationRequest) -> PhysicalSimulationRespons
             npv_krw=sc["npv_krw"],
             npv_loss_krw=sc["npv_loss_krw"],
             irr_pct=sc["irr_pct"],
-            payback_years=sc["payback_years"]
+            payback_years=sc["payback_years"],
         ))
 
     return PhysicalSimulationResponse(
-        preset_id=req.preset_id,
+        preset_id=preset_id,
         name=site_name,
         dc_capacity_kw=phys_res["system_dc_kw"],
-        inverter_ac_kw=req.inverter_ac_kw,
+        inverter_ac_kw=inverter_ac_kw,
         annual_generation_kwh=phys_res["annual_generation_kwh"],
         capacity_factor=phys_res["capacity_factor"],
         monthly_generation_kwh=phys_res["monthly_generation_kwh"],
@@ -234,12 +259,166 @@ def simulate_design(req: PhysicalSimulationRequest) -> PhysicalSimulationRespons
             "smp_krw_per_kwh": fin_res["revenue_structure"]["smp_krw_per_kwh"],
             "rec_krw_per_rec": fin_res["revenue_structure"]["rec_krw_per_rec"],
             "rec_weight": fin_res["revenue_structure"]["rec_weight"],
-            "capex_krw": req.capex_krw,
-            "annual_opex_krw": req.annual_opex_krw,
-            "discount_rate": req.discount_rate,
-            "project_years": req.project_years
+            "capex_krw": capex_krw,
+            "annual_opex_krw": annual_opex_krw,
+            "discount_rate": discount_rate,
+            "project_years": project_years,
         },
-        curtailment_scenarios=curtailment_items
+        curtailment_scenarios=curtailment_items,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 3. Deterministic Physical & Financial Simulation (Screen 1, Ultra-Fast <100ms, NO LLM)
+# ---------------------------------------------------------------------------
+@app.post("/api/simulate/design", response_model=PhysicalSimulationResponse, summary="Instant deterministic design & curtailment simulation")
+def simulate_design(req: PhysicalSimulationRequest) -> PhysicalSimulationResponse:
+    """
+    Computes exact physical generation via pvlib and financial returns (NPV, IRR, Payback)
+    across 0%, 5%, and 10% curtailment scenarios in <100ms.
+    Strictly deterministic - does NOT call any LLM or external network APIs.
+    """
+    coords = {
+        "jeju_gyorae": (33.4351, 126.6886, "조천읍 교래리 중산간"),
+        "jeju_haengwon": (33.5574, 126.8090, "구좌읍 행원리 동북부 해안"),
+        "jeju_susan": (33.4467, 126.8803, "성산읍 수산리 동부 내륙")
+    }
+    lat, lon, site_name = coords.get(req.preset_id, coords["jeju_gyorae"])
+    weather_preset_id = req.preset_id
+
+    if req.custom_lat is not None and req.custom_lon is not None:
+        lat = req.custom_lat
+        lon = req.custom_lon
+        nearest = find_nearest_jeju_weather_preset(lat, lon)
+        weather_preset_id = nearest["preset_id"]
+
+    return _run_simulation_core(
+        preset_id=req.preset_id,
+        site_name=site_name,
+        lat=lat,
+        lon=lon,
+        weather_preset_id=weather_preset_id,
+        tilt_deg=req.tilt_deg,
+        azimuth_deg=req.azimuth_deg,
+        module_count=req.module_count,
+        module_watt=req.module_watt,
+        inverter_ac_kw=req.inverter_ac_kw,
+        capex_krw=req.capex_krw,
+        annual_opex_krw=req.annual_opex_krw,
+        discount_rate=req.discount_rate,
+        project_years=req.project_years,
+        smp_krw_per_kwh=req.smp_krw_per_kwh,
+        rec_krw_per_rec=req.rec_krw_per_rec,
+        rec_weight=req.rec_weight,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 3-B. Phase 5-1: Jeju Cadastral Parcel Search, Featured Parcels & Auto-Packing
+# ---------------------------------------------------------------------------
+@app.get("/api/parcels/search", response_model=ParcelSearchResponse, summary="Search Jeju cadastral parcels via BigQuery GIS (lightweight, no geom)")
+def api_search_parcels(
+    q: str = Query(..., min_length=1, description="Address/jibun search query (e.g. 교래리, 조천읍 교래리 443)"),
+    limit: int = Query(10, ge=1, le=50, description="Maximum number of results to return"),
+) -> ParcelSearchResponse:
+    rows, used_index = search_jeju_parcels(query=q, limit=limit)
+    items = [ParcelSearchItem(**r) for r in rows]
+    return ParcelSearchResponse(
+        query=q.strip(),
+        count=len(items),
+        used_search_index=used_index,
+        items=items,
+    )
+
+
+@app.get("/api/parcels/featured", response_model=FeaturedParcelsResponse, summary="Get 3 verified featured Jeju flat parcels (Gyorae, Haengwon, Susan)")
+def api_featured_parcels() -> FeaturedParcelsResponse:
+    return FeaturedParcelsResponse(items=[FeaturedParcelItem(**p) for p in FEATURED_PARCELS])
+
+
+@app.post("/api/parcels/{pnu}/pack", response_model=ParcelPackResponse, summary="Auto-pack solar modules inside a real Jeju cadastral parcel polygon and simulate Strategy A & B")
+def api_pack_parcel(pnu: str, req: Optional[ParcelPackRequest] = None) -> ParcelPackResponse:
+    req = req or ParcelPackRequest()
+    parcel_row = get_parcel_with_geometry_by_pnu(pnu)
+    if not parcel_row or not parcel_row.get("geojson"):
+        raise HTTPException(status_code=404, detail=f"Parcel PNU '{pnu}' not found in BigQuery GIS.")
+
+    parcel_geojson = parcel_row["geojson"]
+    parcel_meta = ParcelSearchItem(
+        pnu=parcel_row["pnu"],
+        full_address=parcel_row["full_address"],
+        eupmyeondong=parcel_row["eupmyeondong"],
+        jibun_norm=parcel_row["jibun_norm"],
+        jimok=parcel_row["jimok"],
+        area_sqm=parcel_row["area_sqm"],
+        centroid_lat=parcel_row["centroid_lat"],
+        centroid_lon=parcel_row["centroid_lon"],
+    )
+
+    nearest_weather = find_nearest_jeju_weather_preset(parcel_meta.centroid_lat, parcel_meta.centroid_lon)
+    pack_res = pack_solar_modules_in_parcel(
+        geojson_geom=parcel_geojson,
+        tilt_deg=req.tilt_deg,
+        azimuth_deg=req.azimuth_deg,
+        boundary_setback_m=req.boundary_setback_m,
+    )
+
+    sim_a: Optional[PhysicalSimulationResponse] = None
+    sim_b: Optional[PhysicalSimulationResponse] = None
+
+    if pack_res["feasible"] and pack_res["strategy_a"] and pack_res["strategy_b"]:
+        pa = pack_res["strategy_a"]
+        pb = pack_res["strategy_b"]
+
+        sim_a = _run_simulation_core(
+            preset_id=nearest_weather["preset_id"],
+            site_name=parcel_meta.full_address,
+            lat=parcel_meta.centroid_lat,
+            lon=parcel_meta.centroid_lon,
+            weather_preset_id=nearest_weather["preset_id"],
+            tilt_deg=req.tilt_deg,
+            azimuth_deg=req.azimuth_deg,
+            module_count=pa["module_count"],
+            module_watt=pa["module_watt"],
+            inverter_ac_kw=pa["inverter_ac_kw"],
+            capex_krw=pa["capex_krw"],
+            annual_opex_krw=pa["annual_opex_krw"],
+        )
+
+        if pack_res["is_under_90kw_parcel"]:
+            sim_b = sim_a
+        else:
+            sim_b = _run_simulation_core(
+                preset_id=nearest_weather["preset_id"],
+                site_name=parcel_meta.full_address,
+                lat=parcel_meta.centroid_lat,
+                lon=parcel_meta.centroid_lon,
+                weather_preset_id=nearest_weather["preset_id"],
+                tilt_deg=req.tilt_deg,
+                azimuth_deg=req.azimuth_deg,
+                module_count=pb["module_count"],
+                module_watt=pb["module_watt"],
+                inverter_ac_kw=pb["inverter_ac_kw"],
+                capex_krw=pb["capex_krw"],
+                annual_opex_krw=pb["annual_opex_krw"],
+            )
+
+    return ParcelPackResponse(
+        parcel=parcel_meta,
+        parcel_geojson=parcel_geojson,
+        usable_polygon_geojson=pack_res["usable_polygon_geojson"],
+        nearest_weather=NearestWeatherInfo(**nearest_weather),
+        feasible=pack_res["feasible"],
+        infeasible_reason=pack_res["infeasible_reason"],
+        is_under_90kw_parcel=pack_res["is_under_90kw_parcel"],
+        boundary_setback_m=pack_res["boundary_setback_m"],
+        tilt_deg=pack_res["tilt_deg"],
+        azimuth_deg=pack_res["azimuth_deg"],
+        row_pitch_m=pack_res["row_pitch_m"],
+        packing_a=pack_res["strategy_a"],
+        packing_b=pack_res["strategy_b"],
+        simulation_a=sim_a,
+        simulation_b=sim_b,
     )
 
 

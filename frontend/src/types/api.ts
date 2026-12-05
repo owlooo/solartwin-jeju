@@ -42,6 +42,8 @@ export interface PhysicalSimulationRequest {
   smp_krw_per_kwh?: number;
   rec_krw_per_rec?: number;
   rec_weight?: number;
+  custom_lat?: number;
+  custom_lon?: number;
 }
 
 export interface CurtailmentScenarioItem {
@@ -190,4 +192,86 @@ export interface AgentAnalyzeStreamRequest {
   annual_opex_krw?: number;
   target_date?: string;
   anomaly_threshold?: number;
+}
+
+// --- Phase 5: Jeju Cadastral Parcel Search & Irregular Polygon Packing ---
+export interface GeoJSONGeometry {
+  type: 'Polygon' | 'MultiPolygon' | string;
+  coordinates: any[];
+}
+
+export interface ParcelSearchItem {
+  pnu: string;
+  full_address: string;
+  eupmyeondong: string;
+  jibun_norm: string;
+  jimok: string;
+  area_sqm: number;
+  centroid_lat: number;
+  centroid_lon: number;
+}
+
+export interface ParcelSearchResponse {
+  query: string;
+  count: number;
+  used_search_index: boolean;
+  items: ParcelSearchItem[];
+}
+
+export interface FeaturedParcelItem extends ParcelSearchItem {
+  label: string;
+  region_label: string;
+  tagline: string;
+  nearest_preset_id: string;
+}
+
+export interface FeaturedParcelsResponse {
+  items: FeaturedParcelItem[];
+}
+
+export interface ParcelPackRequest {
+  tilt_deg?: number;
+  azimuth_deg?: number;
+  boundary_setback_m?: number;
+}
+
+export interface NearestWeatherInfo {
+  preset_id: string;
+  preset_name: string;
+  distance_km: number;
+}
+
+export interface ParcelStrategyPacking {
+  module_count: number;
+  module_watt: number;
+  dc_capacity_kw: number;
+  inverter_ac_kw: number;
+  occupied_area_sqm: number;
+  occupied_area_pct: number;
+  idle_area_sqm: number;
+  idle_area_pct: number;
+  capex_krw: number;
+  annual_opex_krw: number;
+  capex_per_kw_krw: number;
+  cost_tier: string;
+  includes_curtailment_equipment: boolean;
+  modules_geojson: GeoJSONGeometry;
+}
+
+export interface ParcelPackResponse {
+  parcel: ParcelSearchItem;
+  parcel_geojson: GeoJSONGeometry;
+  usable_polygon_geojson: GeoJSONGeometry;
+  nearest_weather: NearestWeatherInfo;
+  feasible: boolean;
+  infeasible_reason: string | null;
+  is_under_90kw_parcel: boolean;
+  boundary_setback_m: number;
+  tilt_deg: number;
+  azimuth_deg: number;
+  row_pitch_m: number;
+  packing_a: ParcelStrategyPacking | null;
+  packing_b: ParcelStrategyPacking | null;
+  simulation_a: PhysicalSimulationResponse | null;
+  simulation_b: PhysicalSimulationResponse | null;
 }

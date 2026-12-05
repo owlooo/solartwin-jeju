@@ -1,0 +1,340 @@
+"""
+SolarTwin JEJU - Phase 5-1 Shapely Irregular Parcel Auto-Packing Engine
+Performs deterministic solar module layout inside arbitrary Jeju cadastral polygons:
+  1. Projects GeoJSON polygon EPSG:4326 -> EPSG:5186 (Korea Central Belt 2010, meters)
+  2. Applies negative boundary setback buffer (default 1.5m)
+  3. Computes 625W module (1.134m x 2.278m) row pitch from tilt angle and Jeju winter solstice shading
+  4. Generates oriented candidate grid and selects modules strictly contained inside usable_polygon
+  5. Produces Strategy B (Max Packing) & Strategy A (<= 140 modules, < 90kW regulation-safe)
+     plus realistic tiered CAPEX/OPEX cost estimation and nearest PVGIS weather preset matching.
+"""
+
+import math
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+import shapely
+from pyproj import Transformer
+from shapely import affinity
+from shapely.geometry import MultiPolygon, Polygon, box, mapping, shape
+
+# Commercial 625W N-type TOPCon module dimensions (meters)
+MODULE_WIDTH_M = 1.134
+MODULE_LENGTH_M = 2.278
+MODULE_WATT_DEFAULT = 625.0
+COL_GAP_M = 0.04
+MAINTENANCE_AISLE_M = 0.35
+
+# Jeju representative latitude & winter solstice solar noon altitude (deg)
+JEJU_REF_LAT_DEG = 33.45
+WINTER_SOLSTICE_DECL_DEG = -23.44
+WINTER_SOLSTICE_ALT_DEG = 90.0 - JEJU_REF_LAT_DEG + WINTER_SOLSTICE_DECL_DEG  # 33.11 deg
+
+STRATEGY_A_MAX_MODULES = 140  # 140 * 625W = 87.5 kW DC (< 90 kW threshold)
+MAX_GRID_CANDIDATES = 12_000  # Safety guard against huge mountain/forest parcels
+
+# Cached pyproj transformers
+_TO_5186 = Transformer.from_crs("EPSG:4326", "EPSG:5186", always_xy=True)
+_TO_4326 = Transformer.from_crs("EPSG:5186", "EPSG:4326", always_xy=True)
+
+# Existing 3 Jeju PVGIS TMY weather preset stations
+JEJU_WEATHER_STATIONS: Dict[str, Tuple[float, float, str]] = {
+    "jeju_gyorae": (33.4351, 126.6886, "조천읍 교래리 중산간"),
+    "jeju_haengwon": (33.5574, 126.8090, "구좌읍 행원리 동북부 해안"),
+    "jeju_susan": (33.4467, 126.8803, "성산읍 수산리 동부 내륙"),
+}
+
+
+def _transform_to_5186(coords: np.ndarray) -> np.ndarray:
+    xs, ys = _TO_5186.transform(coords[:, 0], coords[:, 1])
+    return np.column_stack((xs, ys))
+
+
+def _transform_to_4326(coords: np.ndarray) -> np.ndarray:
+    xs, ys = _TO_4326.transform(coords[:, 0], coords[:, 1])
+    return np.column_stack((xs, ys))
+
+
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Computes great-circle distance in kilometers between two WGS84 points."""
+    r = 6371.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2.0) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2.0) ** 2
+    return 2.0 * r * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
+
+
+def find_nearest_jeju_weather_preset(lat: float, lon: float) -> Dict[str, Any]:
+    """Matches an arbitrary Jeju coordinate to the nearest PVGIS TMY weather preset."""
+    best_id = "jeju_gyorae"
+    best_name = JEJU_WEATHER_STATIONS[best_id][2]
+    best_dist = float("inf")
+
+    for pid, (plat, plon, pname) in JEJU_WEATHER_STATIONS.items():
+        dist = haversine_km(lat, lon, plat, plon)
+        if dist < best_dist:
+            best_dist = dist
+            best_id = pid
+            best_name = pname
+
+    return {
+        "preset_id": best_id,
+        "preset_name": best_name,
+        "distance_km": round(best_dist, 2),
+    }
+
+
+def compute_row_pitch_m(tilt_deg: float) -> Dict[str, float]:
+    """
+    Computes tilted horizontal module projection and inter-row shading clearance
+    for Jeju winter solstice noon altitude (33.11 deg) plus maintenance aisle.
+    """
+    tilt_rad = math.radians(max(0.0, min(60.0, tilt_deg)))
+    proj_length_m = MODULE_LENGTH_M * math.cos(tilt_rad)
+    module_height_m = MODULE_LENGTH_M * math.sin(tilt_rad)
+    shadow_gap_m = module_height_m / math.tan(math.radians(WINTER_SOLSTICE_ALT_DEG))
+    row_pitch_m = proj_length_m + shadow_gap_m + MAINTENANCE_AISLE_M
+    col_pitch_m = MODULE_WIDTH_M + COL_GAP_M
+    effective_area_per_module_sqm = row_pitch_m * col_pitch_m
+
+    return {
+        "proj_length_m": round(proj_length_m, 3),
+        "shadow_gap_m": round(shadow_gap_m, 3),
+        "row_pitch_m": round(row_pitch_m, 3),
+        "col_pitch_m": round(col_pitch_m, 3),
+        "effective_area_per_module_sqm": round(effective_area_per_module_sqm, 2),
+    }
+
+
+def estimate_realistic_solar_costs(dc_kw: float) -> Dict[str, Any]:
+    """
+    Estimates realistic tiered CAPEX and annual OPEX for Jeju solar installations:
+    - Fixed grid-connection & permitting base cost (prevents overstating tiny parcel returns)
+    - Economies of scale on EPC unit cost for larger arrays
+    - > 90 kW threshold: reflects Jeju curtailment telemetry/control equipment & safety O&M overhead
+    """
+    if dc_kw <= 0:
+        return {
+            "capex_krw": 0.0,
+            "annual_opex_krw": 0.0,
+            "capex_per_kw_krw": 0.0,
+            "tier": "none",
+            "includes_curtailment_equipment": False,
+        }
+
+    base_fixed_capex = 12_000_000.0
+    if dc_kw <= 90.0:
+        unit_epc = 1_180_000.0
+        curtailment_equip_capex = 0.0
+        annual_opex = 600_000.0 + dc_kw * 14_500.0
+        tier = "under_90kw_regulation_safe"
+        has_curt_equip = False
+    elif dc_kw <= 200.0:
+        unit_epc = 1_120_000.0
+        curtailment_equip_capex = 18_000_000.0
+        annual_opex = 1_500_000.0 + dc_kw * 15_500.0
+        tier = "mid_scale_90_to_200kw"
+        has_curt_equip = True
+    else:
+        unit_epc = 1_060_000.0
+        curtailment_equip_capex = 22_000_000.0
+        annual_opex = 1_800_000.0 + dc_kw * 15_000.0
+        tier = "large_scale_over_200kw"
+        has_curt_equip = True
+
+    capex_krw = round(base_fixed_capex + dc_kw * unit_epc + curtailment_equip_capex, -4)
+    annual_opex_krw = round(annual_opex, -4)
+
+    return {
+        "capex_krw": float(capex_krw),
+        "annual_opex_krw": float(annual_opex_krw),
+        "capex_per_kw_krw": round(capex_krw / dc_kw),
+        "tier": tier,
+        "includes_curtailment_equipment": has_curt_equip,
+    }
+
+
+def _rects_to_geojson_4326(rects_5186: List[Polygon]) -> Dict[str, Any]:
+    """Reprojects packed EPSG:5186 module rectangles back to a compact EPSG:4326 GeoJSON MultiPolygon."""
+    if not rects_5186:
+        return {"type": "MultiPolygon", "coordinates": []}
+
+    mp_5186 = MultiPolygon(rects_5186)
+    mp_4326 = shapely.transform(mp_5186, _transform_to_4326)
+    return mapping(mp_4326)
+
+
+def _geom_to_geojson_4326(geom_5186) -> Dict[str, Any]:
+    if geom_5186 is None or geom_5186.is_empty:
+        return {"type": "Polygon", "coordinates": []}
+    g_4326 = shapely.transform(geom_5186, _transform_to_4326)
+    return mapping(g_4326)
+
+
+def _build_strategy_summary(
+    rects_5186: List[Polygon],
+    parcel_area_sqm: float,
+    effective_area_per_module_sqm: float,
+    module_watt: float,
+) -> Dict[str, Any]:
+    count = len(rects_5186)
+    dc_kw = round((count * module_watt) / 1000.0, 2)
+    inverter_ac_kw = dc_kw
+    occupied_sqm = round(min(parcel_area_sqm, count * effective_area_per_module_sqm), 2)
+    idle_sqm = round(max(0.0, parcel_area_sqm - occupied_sqm), 2)
+    occupied_pct = round((occupied_sqm / parcel_area_sqm) * 100.0, 1) if parcel_area_sqm > 0 else 0.0
+    idle_pct = round(max(0.0, 100.0 - occupied_pct), 1) if parcel_area_sqm > 0 else 0.0
+    costs = estimate_realistic_solar_costs(dc_kw)
+
+    return {
+        "module_count": count,
+        "module_watt": module_watt,
+        "dc_capacity_kw": dc_kw,
+        "inverter_ac_kw": inverter_ac_kw,
+        "occupied_area_sqm": occupied_sqm,
+        "occupied_area_pct": occupied_pct,
+        "idle_area_sqm": idle_sqm,
+        "idle_area_pct": idle_pct,
+        "capex_krw": costs["capex_krw"],
+        "annual_opex_krw": costs["annual_opex_krw"],
+        "capex_per_kw_krw": costs["capex_per_kw_krw"],
+        "cost_tier": costs["tier"],
+        "includes_curtailment_equipment": costs["includes_curtailment_equipment"],
+        "modules_geojson": _rects_to_geojson_4326(rects_5186),
+    }
+
+
+def pack_solar_modules_in_parcel(
+    geojson_geom: Dict[str, Any],
+    tilt_deg: float = 25.0,
+    azimuth_deg: float = 180.0,
+    boundary_setback_m: float = 1.5,
+    module_watt: float = MODULE_WATT_DEFAULT,
+    strategy_a_max_modules: int = STRATEGY_A_MAX_MODULES,
+) -> Dict[str, Any]:
+    """
+    Packs 625W solar modules inside an irregular EPSG:4326 GeoJSON parcel polygon.
+    Returns deterministic Strategy A (<= 140 modules, < 90kW) and Strategy B (Max Packing)
+    layouts with EPSG:4326 GeoJSON geometries and land-use / cost breakdowns.
+    """
+    geom_4326 = shape(geojson_geom)
+    if not geom_4326.is_valid:
+        geom_4326 = shapely.make_valid(geom_4326)
+
+    parcel_5186 = shapely.transform(geom_4326, _transform_to_5186)
+    if not parcel_5186.is_valid:
+        parcel_5186 = shapely.make_valid(parcel_5186)
+
+    parcel_area_sqm = round(float(parcel_5186.area), 2)
+    pitch = compute_row_pitch_m(tilt_deg)
+    usable_polygon = parcel_5186.buffer(-boundary_setback_m)
+
+    if usable_polygon.is_empty or usable_polygon.area <= 0:
+        return {
+            "feasible": False,
+            "infeasible_reason": f"경계 이격거리({boundary_setback_m}m) 적용 후 유효 설치 면적이 부족해 태양광 모듈을 배치할 수 없습니다.",
+            "parcel_area_sqm": parcel_area_sqm,
+            "usable_area_sqm": 0.0,
+            "boundary_setback_m": boundary_setback_m,
+            "tilt_deg": tilt_deg,
+            "azimuth_deg": azimuth_deg,
+            "row_pitch_m": pitch["row_pitch_m"],
+            "is_under_90kw_parcel": True,
+            "usable_polygon_geojson": {"type": "Polygon", "coordinates": []},
+            "strategy_a": None,
+            "strategy_b": None,
+        }
+
+    usable_area_sqm = round(float(usable_polygon.area), 2)
+    origin = usable_polygon.centroid
+    rot_deg = azimuth_deg - 180.0
+
+    # Rotate usable polygon to align panel rows horizontally if azimuth != 180
+    working_poly = affinity.rotate(usable_polygon, rot_deg, origin=origin) if abs(rot_deg) > 1e-6 else usable_polygon
+    shapely.prepare(working_poly)
+
+    minx, miny, maxx, maxy = working_poly.bounds
+    col_pitch = pitch["col_pitch_m"]
+    row_pitch = pitch["row_pitch_m"]
+    proj_len = pitch["proj_length_m"]
+
+    xs = np.arange(minx, maxx - MODULE_WIDTH_M + 1e-6, col_pitch)
+    ys = np.arange(miny, maxy - proj_len + 1e-6, row_pitch)
+
+    # Guard against enormous parcels (e.g. > 50,000 sqm forest)
+    total_candidates = len(xs) * len(ys)
+    truncated_grid = False
+    if total_candidates > MAX_GRID_CANDIDATES and len(xs) > 0 and len(ys) > 0:
+        scale = math.sqrt(MAX_GRID_CANDIDATES / total_candidates)
+        max_nx = max(1, int(len(xs) * scale))
+        max_ny = max(1, int(len(ys) * scale))
+        cx = (minx + maxx) / 2.0
+        cy = (miny + maxy) / 2.0
+        xs = xs[np.argsort(np.abs(xs - cx))[:max_nx]]
+        ys = ys[np.argsort(np.abs(ys - cy))[:max_ny]]
+        xs.sort()
+        ys.sort()
+        truncated_grid = True
+
+    candidate_rects: List[Polygon] = []
+    # Iterate South -> North (y ascending), then West -> East (x ascending)
+    for y in ys:
+        y2 = float(y + proj_len)
+        y1 = float(y)
+        for x in xs:
+            candidate_rects.append(box(float(x), y1, float(x + MODULE_WIDTH_M), y2))
+
+    packed_working: List[Polygon] = []
+    if candidate_rects:
+        mask = shapely.contains(working_poly, candidate_rects)
+        packed_working = [rect for rect, keep in zip(candidate_rects, mask) if keep]
+
+    if not packed_working:
+        return {
+            "feasible": False,
+            "infeasible_reason": "필지 형상이 협소하거나 비정형이어서 625W 태양광 모듈(1.134m × 2.278m)을 1장 이상 온전히 배치할 수 없습니다.",
+            "parcel_area_sqm": parcel_area_sqm,
+            "usable_area_sqm": usable_area_sqm,
+            "boundary_setback_m": boundary_setback_m,
+            "tilt_deg": tilt_deg,
+            "azimuth_deg": azimuth_deg,
+            "row_pitch_m": pitch["row_pitch_m"],
+            "is_under_90kw_parcel": True,
+            "usable_polygon_geojson": _geom_to_geojson_4326(usable_polygon),
+            "strategy_a": None,
+            "strategy_b": None,
+        }
+
+    # Rotate module rectangles back to true EPSG:5186 orientation if azimuth != 180
+    if abs(rot_deg) > 1e-6:
+        packed_5186 = [affinity.rotate(r, -rot_deg, origin=origin) for r in packed_working]
+    else:
+        packed_5186 = packed_working
+
+    # Strategy B: Full max packing
+    strat_b_rects = packed_5186
+    # Strategy A: Select up to 140 modules (87.5 kW DC < 90 kW) from South side onward
+    is_under_90kw_parcel = len(packed_5186) <= strategy_a_max_modules
+    strat_a_rects = packed_5186[:strategy_a_max_modules]
+
+    eff_area = pitch["effective_area_per_module_sqm"]
+    strategy_b = _build_strategy_summary(strat_b_rects, parcel_area_sqm, eff_area, module_watt)
+    strategy_a = _build_strategy_summary(strat_a_rects, parcel_area_sqm, eff_area, module_watt)
+
+    return {
+        "feasible": True,
+        "infeasible_reason": None,
+        "parcel_area_sqm": parcel_area_sqm,
+        "usable_area_sqm": usable_area_sqm,
+        "boundary_setback_m": boundary_setback_m,
+        "tilt_deg": tilt_deg,
+        "azimuth_deg": azimuth_deg,
+        "row_pitch_m": pitch["row_pitch_m"],
+        "effective_area_per_module_sqm": eff_area,
+        "is_under_90kw_parcel": is_under_90kw_parcel,
+        "truncated_grid": truncated_grid,
+        "usable_polygon_geojson": _geom_to_geojson_4326(usable_polygon),
+        "strategy_a": strategy_a,
+        "strategy_b": strategy_b,
+    }

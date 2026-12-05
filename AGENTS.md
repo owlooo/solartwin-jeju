@@ -9,7 +9,8 @@
 - **Precision**: Distinguish kW vs kWh, UTC vs KST, and measurement intervals. Do not double-count SMP/REC/PPA.
 - **ADK Version**: Strictly use Google ADK 2.x syntax. No 1.x mixing.
 - **Security**: Use ADC and Cloud Run service accounts. Never commit keys or `.env`.
-- **Out of Scope**: VWorld cadastral maps, free parcel placement, BQ GIS, real-time external APIs, SCADA, transfer learning, login, CI/CD, separate MCP servers, Playwright.
+- **Phase 5 Scope Extension**: Jeju continuous cadastral parcel search (`AL_D002_50_20261108`), BigQuery GIS (`jeju_parcels` with `GEOGRAPHY` and `SEARCH INDEX`), and Shapely irregular-polygon solar module auto-packing.
+- **Out of Scope**: VWorld live cadastral APIs, real-time external weather/grid APIs, SCADA, transfer learning, login, CI/CD, separate MCP servers, Playwright.
 
 ## 2. Architecture
 - **Frontend**: React, TypeScript, Three.js, React Three Fiber, Drei

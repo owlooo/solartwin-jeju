@@ -1,0 +1,162 @@
+"""
+SolarTwin JEJU - Phase 5-1 Unit Tests for Irregular Parcel Auto-Packing & Weather Matching
+Validates:
+1. Irregular L-shaped / polygonal parcel auto-packing (modules strictly inside usable polygon)
+2. Narrow/tiny parcel 0-module defense (returns feasible=False cleanly, never crashes/422)
+3. Strategy A 140-module (< 90kW) cap & Strategy B full packing & idle land ratio delta
+4. Small parcel (<= 140 modules) sets is_under_90kw_parcel=True
+5. Tiered realistic CAPEX/OPEX cost differentiation across 90kW threshold
+6. Nearest Jeju PVGIS weather station Haversine matching
+"""
+
+import pytest
+import shapely
+from pyproj import Transformer
+from shapely.geometry import Polygon, mapping, shape
+
+from backend.engines.parcel_packing import (
+    STRATEGY_A_MAX_MODULES,
+    compute_row_pitch_m,
+    estimate_realistic_solar_costs,
+    find_nearest_jeju_weather_preset,
+    pack_solar_modules_in_parcel,
+)
+
+_TO_4326 = Transformer.from_crs("EPSG:5186", "EPSG:4326", always_xy=True)
+
+
+def _poly_5186_to_geojson_4326(coords_m):
+    poly_m = Polygon(coords_m)
+    poly_4326 = shapely.transform(
+        poly_m,
+        lambda c: list(zip(*_TO_4326.transform(c[:, 0], c[:, 1]))),
+    )
+    return mapping(poly_4326)
+
+
+def test_irregular_polygon_packing_and_strategy_a_cap():
+    """
+    L-shaped ~2,400 sqm Jeju parcel (near Gyorae in EPSG:5186):
+    - Should pack > 140 modules in Strategy B
+    - Strategy A must be capped at 140 modules (87.5 kW DC)
+    - Strategy A must leave more idle land than Strategy B
+    - All returned GeoJSON module rectangles must be valid EPSG:4326 coordinates in Jeju
+    """
+    ox, oy = 171000.0, 93500.0  # Near Jeju Gyorae in EPSG:5186
+    # L-shaped polygon: 60m x 50m minus 20m x 30m notch = 2,400 sqm
+    l_shape = [
+        (ox, oy),
+        (ox + 60, oy),
+        (ox + 60, oy + 20),
+        (ox + 40, oy + 20),
+        (ox + 40, oy + 50),
+        (ox, oy + 50),
+        (ox, oy),
+    ]
+    geojson = _poly_5186_to_geojson_4326(l_shape)
+
+    res = pack_solar_modules_in_parcel(geojson, tilt_deg=25.0, azimuth_deg=180.0, boundary_setback_m=1.5)
+
+    assert res["feasible"] is True
+    assert res["infeasible_reason"] is None
+    assert 2350.0 <= res["parcel_area_sqm"] <= 2450.0
+    assert res["is_under_90kw_parcel"] is False
+
+    strat_a = res["strategy_a"]
+    strat_b = res["strategy_b"]
+    assert strat_a is not None and strat_b is not None
+
+    # Strategy A capped strictly at 140 modules (87.5 kW DC < 90 kW)
+    assert strat_a["module_count"] == STRATEGY_A_MAX_MODULES
+    assert strat_a["dc_capacity_kw"] == 87.5
+    assert strat_a["includes_curtailment_equipment"] is False
+
+    # Strategy B packs significantly more than 140 modules
+    assert strat_b["module_count"] > STRATEGY_A_MAX_MODULES
+    assert strat_b["dc_capacity_kw"] > 90.0
+    assert strat_b["includes_curtailment_equipment"] is True
+
+    # Strategy A leaves strictly more idle land than Strategy B
+    assert strat_a["idle_area_sqm"] > strat_b["idle_area_sqm"]
+    assert strat_a["idle_area_pct"] > strat_b["idle_area_pct"]
+
+    # GeoJSON MultiPolygon count matches module count
+    mp_a = shape(strat_a["modules_geojson"])
+    mp_b = shape(strat_b["modules_geojson"])
+    assert len(mp_a.geoms) == strat_a["module_count"]
+    assert len(mp_b.geoms) == strat_b["module_count"]
+
+
+def test_narrow_parcel_zero_modules_defense():
+    """A narrow 2.5m-wide road/strip parcel must return feasible=False cleanly (0 modules)."""
+    ox, oy = 171000.0, 93500.0
+    narrow_strip = [
+        (ox, oy),
+        (ox + 40.0, oy),
+        (ox + 40.0, oy + 2.5),
+        (ox, oy + 2.5),
+        (ox, oy),
+    ]
+    geojson = _poly_5186_to_geojson_4326(narrow_strip)
+
+    res = pack_solar_modules_in_parcel(geojson, boundary_setback_m=1.5)
+    assert res["feasible"] is False
+    assert res["infeasible_reason"] is not None
+    assert res["strategy_a"] is None
+    assert res["strategy_b"] is None
+
+
+def test_small_parcel_under_90kw_flag():
+    """A ~400 sqm parcel (20m x 20m) fits < 140 modules -> is_under_90kw_parcel=True, A == B."""
+    ox, oy = 171000.0, 93500.0
+    small_sq = [
+        (ox, oy),
+        (ox + 20.0, oy),
+        (ox + 20.0, oy + 20.0),
+        (ox, oy + 20.0),
+        (ox, oy),
+    ]
+    geojson = _poly_5186_to_geojson_4326(small_sq)
+
+    res = pack_solar_modules_in_parcel(geojson, boundary_setback_m=1.5)
+    assert res["feasible"] is True
+    assert res["is_under_90kw_parcel"] is True
+    assert res["strategy_a"]["module_count"] == res["strategy_b"]["module_count"]
+    assert 1 <= res["strategy_a"]["module_count"] <= STRATEGY_A_MAX_MODULES
+
+
+def test_tiered_realistic_solar_costs():
+    """Verify fixed overhead for small parcels and 90kW curtailment surcharge differentiation."""
+    c_small = estimate_realistic_solar_costs(30.0)
+    c_87 = estimate_realistic_solar_costs(87.5)
+    c_150 = estimate_realistic_solar_costs(150.0)
+
+    # Small parcel has higher unit CAPEX per kW due to fixed connection/permit overhead
+    assert c_small["capex_per_kw_krw"] > c_87["capex_per_kw_krw"]
+    assert c_87["includes_curtailment_equipment"] is False
+    assert c_150["includes_curtailment_equipment"] is True
+    assert c_150["capex_krw"] > c_87["capex_krw"]
+    assert c_150["annual_opex_krw"] > c_87["annual_opex_krw"]
+
+
+def test_nearest_jeju_weather_matching():
+    """Haversine nearest weather station matching across Gyorae, Haengwon, Susan."""
+    m_gyorae = find_nearest_jeju_weather_preset(33.4351, 126.6886)
+    assert m_gyorae["preset_id"] == "jeju_gyorae"
+    assert m_gyorae["distance_km"] == 0.0
+
+    m_haengwon = find_nearest_jeju_weather_preset(33.555, 126.810)
+    assert m_haengwon["preset_id"] == "jeju_haengwon"
+    assert m_haengwon["distance_km"] < 2.0
+
+    m_susan = find_nearest_jeju_weather_preset(33.445, 126.882)
+    assert m_susan["preset_id"] == "jeju_susan"
+    assert m_susan["distance_km"] < 2.0
+
+
+def test_row_pitch_increases_with_tilt():
+    """Steeper tilt angle requires wider winter solstice shading row pitch."""
+    p15 = compute_row_pitch_m(15.0)
+    p25 = compute_row_pitch_m(25.0)
+    p35 = compute_row_pitch_m(35.0)
+    assert p15["row_pitch_m"] < p25["row_pitch_m"] < p35["row_pitch_m"]

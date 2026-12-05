@@ -5,7 +5,11 @@ import {
   MLCompareResponse,
   MonitorReplayResponse,
   AgentAnalyzeStreamRequest,
-  SSEAgentEvent
+  SSEAgentEvent,
+  ParcelSearchResponse,
+  FeaturedParcelsResponse,
+  ParcelPackRequest,
+  ParcelPackResponse
 } from '../types/api';
 
 const API_BASE = '/api';
@@ -14,6 +18,44 @@ export async function fetchPresets(): Promise<PresetsResponse> {
   const res = await fetch(`${API_BASE}/presets`);
   if (!res.ok) {
     throw new Error(`Failed to fetch presets: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function searchParcels(
+  query: string,
+  limit: number = 10,
+  signal?: AbortSignal
+): Promise<ParcelSearchResponse> {
+  const params = new URLSearchParams({ q: query, limit: String(limit) });
+  const res = await fetch(`${API_BASE}/parcels/search?${params.toString()}`, { signal });
+  if (!res.ok) {
+    throw new Error(`Parcel search failed: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function fetchFeaturedParcels(): Promise<FeaturedParcelsResponse> {
+  const res = await fetch(`${API_BASE}/parcels/featured`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch featured parcels: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function packParcel(
+  pnu: string,
+  req: ParcelPackRequest = {},
+  signal?: AbortSignal
+): Promise<ParcelPackResponse> {
+  const res = await fetch(`${API_BASE}/parcels/${encodeURIComponent(pnu)}/pack`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error(`Parcel packing failed: ${res.statusText}`);
   }
   return res.json();
 }
