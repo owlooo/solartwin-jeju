@@ -22,12 +22,12 @@
   "deduplication": {
     "meter": {
       "raw_rows_2024": 32151,
-      "raw_rows_2025": 67191,
-      "combined_raw": 99342,
-      "duplicates_removed": 29203,
-      "unique_rows": 70139,
+      "raw_rows_2025": 67183,
+      "combined_raw": 99334,
+      "duplicates_removed": 29175,
+      "unique_rows": 70159,
       "min_time_utc": "2024-01-01 08:15:00+00:00",
-      "max_time_utc": "2025-12-31 23:45:00+00:00"
+      "max_time_utc": "2026-01-01 07:45:00+00:00"
     },
     "irradiance": {
       "raw_rows_2024": 73077,
@@ -47,21 +47,22 @@
       "min_time_utc": "2024-01-01 08:15:00+00:00",
       "max_time_utc": "2025-12-31 23:45:00+00:00"
     },
-    "total_duplicates_removed": 124490
+    "total_duplicates_removed": 124462
   },
   "sensor_metadata": {
-    "ambient_temperature": "Available (ambient_temperature_o_149575, deg C)",
+    "ambient_temperature": "Available (ambient_temperature_o_149575 raw deg F converted to deg C via (F - 32) * 5/9)",
     "wind_speed": "Available (wind_speed_o_149576, mph converted to m/s)",
     "module_temperature": "Absent in physical sensor channels. Cell temperature estimated via pvlib.temperature.faiman(poa, temp_air, wind_speed) open-rack model assumption.",
-    "target_power": "Revenue-grade meter AC output (meter_revenue_grade_ac_output_meter_149578, kW)"
+    "target_power": "Revenue-grade meter AC output (meter_revenue_grade_ac_output_meter_149578, kW, localized from America/Los_Angeles to UTC)",
+    "timezone_alignment": "Both 2024 and 2025 meter files were localized from America/Los_Angeles (PST8PDT) to UTC, resolving earlier 7-8 hour phase shift."
   },
   "total_15m_rows": 70143,
-  "valid_train_rows": 13244,
-  "offline_anomaly_rows": 18549,
-  "stale_anomaly_rows": 20827,
+  "valid_train_rows": 32464,
+  "offline_anomaly_rows": 402,
+  "stale_anomaly_rows": 1337,
   "date_range_utc": {
     "start": "2024-01-01 08:15:00+00:00",
     "end": "2025-12-31 23:45:00+00:00"
   },
-  "generated_at": "2026-12-05T06:43:30.851269"
+  "generated_at": "2026-12-05T07:30:17.595832"
 }

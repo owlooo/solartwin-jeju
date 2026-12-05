@@ -5,30 +5,30 @@
   "target_variable": "target_ac_power_kw",
   "target_unit": "kW",
   "test_set": {
-    "rows": 1305,
-    "period": "2025-09-01 14:00:00+00:00 ~ 2025-12-31 16:30:00+00:00",
+    "rows": 4800,
+    "period": "2025-09-01 00:00:00+00:00 ~ 2025-12-31 23:15:00+00:00",
     "description": "Strictly chronological unseen test period identical for all models."
   },
   "splits_summary": {
     "v_pvdaq_train_v1": {
-      "rows": 7369,
+      "rows": 16651,
       "min_time_utc": "2024-01-01 15:45:00+00:00",
-      "max_time_utc": "2024-12-31 16:30:00+00:00"
+      "max_time_utc": "2024-12-31 23:45:00+00:00"
     },
     "v_pvdaq_train_v2": {
-      "rows": 10525,
+      "rows": 24722,
       "min_time_utc": "2024-01-01 15:45:00+00:00",
-      "max_time_utc": "2025-06-30 18:15:00+00:00"
+      "max_time_utc": "2025-06-30 23:45:00+00:00"
     },
     "v_pvdaq_val": {
-      "rows": 1414,
-      "min_time_utc": "2025-07-01 13:00:00+00:00",
-      "max_time_utc": "2025-08-31 19:30:00+00:00"
+      "rows": 2942,
+      "min_time_utc": "2025-07-01 00:00:00+00:00",
+      "max_time_utc": "2025-08-31 23:45:00+00:00"
     },
     "v_pvdaq_test": {
-      "rows": 1305,
-      "min_time_utc": "2025-09-01 14:00:00+00:00",
-      "max_time_utc": "2025-12-31 16:30:00+00:00"
+      "rows": 4800,
+      "min_time_utc": "2025-09-01 00:00:00+00:00",
+      "max_time_utc": "2025-12-31 23:15:00+00:00"
     }
   },
   "models": {
@@ -37,11 +37,11 @@
       "type": "physics",
       "training_period": "None (Deterministic)",
       "metrics": {
-        "mae_kw": 218.26,
-        "rmse_kw": 278.49,
-        "nrmse_pct": 153.04,
-        "mean_actual_kw": 181.98,
-        "mean_predicted_kw": 190.5
+        "mae_kw": 61.9,
+        "rmse_kw": 87.87,
+        "nrmse_pct": 35.05,
+        "mean_actual_kw": 250.71,
+        "mean_predicted_kw": 306.62
       }
     },
     "pvlib_scaled": {
@@ -49,12 +49,12 @@
       "type": "physics_scaled",
       "training_period": "2024 (Train v1)",
       "metrics": {
-        "mae_kw": 218.46,
-        "rmse_kw": 278.75,
-        "nrmse_pct": 153.18,
-        "mean_actual_kw": 181.98,
-        "mean_predicted_kw": 190.84,
-        "scaling_factor_k": 1.0018
+        "mae_kw": 39.49,
+        "rmse_kw": 61.01,
+        "nrmse_pct": 24.34,
+        "mean_actual_kw": 250.71,
+        "mean_predicted_kw": 274.83,
+        "scaling_factor_k": 0.8963
       }
     },
     "xgboost_standalone": {
@@ -62,11 +62,11 @@
       "type": "ml_standalone",
       "training_period": "2024 (Train v1)",
       "metrics": {
-        "mae_kw": 67.42,
-        "rmse_kw": 102.12,
-        "nrmse_pct": 56.11,
-        "mean_actual_kw": 181.98,
-        "mean_predicted_kw": 195.52
+        "mae_kw": 26.75,
+        "rmse_kw": 41.53,
+        "nrmse_pct": 16.56,
+        "mean_actual_kw": 250.71,
+        "mean_predicted_kw": 249.4
       }
     },
     "hybrid_v1": {
@@ -74,11 +74,11 @@
       "type": "hybrid",
       "training_period": "2024 (Train v1)",
       "metrics": {
-        "mae_kw": 68.64,
-        "rmse_kw": 105.22,
-        "nrmse_pct": 57.82,
-        "mean_actual_kw": 181.98,
-        "mean_predicted_kw": 208.66
+        "mae_kw": 30.51,
+        "rmse_kw": 48.24,
+        "nrmse_pct": 19.24,
+        "mean_actual_kw": 250.71,
+        "mean_predicted_kw": 269.64
       }
     },
     "hybrid_v2": {
@@ -86,11 +86,11 @@
       "type": "hybrid_cumulative",
       "training_period": "2024 ~ 2025-06 (Train v2)",
       "metrics": {
-        "mae_kw": 69.8,
-        "rmse_kw": 110.97,
-        "nrmse_pct": 60.98,
-        "mean_actual_kw": 181.98,
-        "mean_predicted_kw": 212.94
+        "mae_kw": 30.76,
+        "rmse_kw": 47.2,
+        "nrmse_pct": 18.83,
+        "mean_actual_kw": 250.71,
+        "mean_predicted_kw": 265.68
       }
     }
   },
@@ -99,56 +99,56 @@
       "model_key": "pvlib_only",
       "name": "Model 1: pvlib 물리 단독",
       "training_period": "None (Deterministic)",
-      "mae_kw": 218.26,
-      "rmse_kw": 278.49,
-      "nrmse_pct": 153.04
+      "mae_kw": 61.9,
+      "rmse_kw": 87.87,
+      "nrmse_pct": 35.05
     },
     {
       "model_key": "pvlib_scaled",
       "name": "Model 2: pvlib + 단순 보정계수",
       "training_period": "2024 (Train v1)",
-      "mae_kw": 218.46,
-      "rmse_kw": 278.75,
-      "nrmse_pct": 153.18
+      "mae_kw": 39.49,
+      "rmse_kw": 61.01,
+      "nrmse_pct": 24.34
     },
     {
       "model_key": "xgboost_standalone",
       "name": "Model 3: BQML XGBoost 단독",
       "training_period": "2024 (Train v1)",
-      "mae_kw": 67.42,
-      "rmse_kw": 102.12,
-      "nrmse_pct": 56.11
+      "mae_kw": 26.75,
+      "rmse_kw": 41.53,
+      "nrmse_pct": 16.56
     },
     {
       "model_key": "hybrid_v1",
       "name": "Model 4: pvlib + XGBoost 잔차 Hybrid (v1)",
       "training_period": "2024 (Train v1)",
-      "mae_kw": 68.64,
-      "rmse_kw": 105.22,
-      "nrmse_pct": 57.82
+      "mae_kw": 30.51,
+      "rmse_kw": 48.24,
+      "nrmse_pct": 19.24
     },
     {
       "model_key": "hybrid_v2",
       "name": "Model 5: pvlib + XGBoost 잔차 Hybrid (v2 누적학습)",
       "training_period": "2024 ~ 2025-06 (Train v2)",
-      "mae_kw": 69.8,
-      "rmse_kw": 110.97,
-      "nrmse_pct": 60.98
+      "mae_kw": 30.76,
+      "rmse_kw": 47.2,
+      "nrmse_pct": 18.83
     }
   ],
   "cumulative_learning_delta": {
     "from_version": "Hybrid v1",
     "to_version": "Hybrid v2",
-    "mae_diff_kw": 1.16,
-    "rmse_diff_kw": 5.75,
-    "improved": false
+    "mae_diff_kw": 0.25,
+    "rmse_diff_kw": -1.04,
+    "improved": true
   },
   "best_model": {
     "key": "xgboost_standalone",
     "name": "Model 3: BQML XGBoost 단독",
     "selection_criteria": "Lowest RMSE on identical unseen test set",
-    "mae_kw": 67.42,
-    "rmse_kw": 102.12
+    "mae_kw": 26.75,
+    "rmse_kw": 41.53
   },
-  "evaluated_at": "2026-12-05T07:10:09.950505"
+  "evaluated_at": "2026-12-05T07:42:57.823993"
 }

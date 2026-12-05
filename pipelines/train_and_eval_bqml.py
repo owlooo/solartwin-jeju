@@ -21,6 +21,12 @@ import numpy as np
 import pandas as pd
 from google.cloud import bigquery
 
+# ADC fallback for local execution
+if "GOOGLE_APPLICATION_CREDENTIALS" not in os.environ:
+    adc_path = Path(os.environ.get("APPDATA", "")) / "gcloud" / "application_default_credentials.json"
+    if adc_path.exists():
+        os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(adc_path)
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("train_and_eval_bqml")
 

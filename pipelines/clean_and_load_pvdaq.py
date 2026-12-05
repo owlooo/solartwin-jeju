@@ -26,6 +26,12 @@ from google.cloud import bigquery
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from backend.engines.physics import PVDAQ_2107_CONFIG, simulate_pvdaq_2107
 
+# ADC fallback for local execution
+if "GOOGLE_APPLICATION_CREDENTIALS" not in os.environ:
+    adc_path = Path(os.environ.get("APPDATA", "")) / "gcloud" / "application_default_credentials.json"
+    if adc_path.exists():
+        os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(adc_path)
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("clean_and_load_pvdaq")
 
@@ -80,7 +86,9 @@ def load_and_deduplicate_stream(
     f25_name: str,
     val_cols: list[str],
     time_col_24: str = "measured_on",
-    time_col_25: str = "utc_measured_on"
+    time_col_25: str = "utc_measured_on",
+    tz_24: str = "America/Los_Angeles",
+    tz_25: str = "UTC"
 ) -> tuple[pd.DataFrame, dict]:
     """
     Loads 2024 and 2025 raw CSVs, converts timestamps to standard UTC, removes duplicates.
@@ -88,21 +96,23 @@ def load_and_deduplicate_stream(
     p24 = DATA_DIR / f24_name
     p25 = DATA_DIR / f25_name
 
-    logger.info(f"Loading {f24_name} and {f25_name}...")
+    logger.info(f"Loading {f24_name} (tz={tz_24}) and {f25_name} (tz={tz_25})...")
     d24 = pd.read_csv(p24)
-    # 2024 is in America/Los_Angeles (PST8PDT)
-    t24 = pd.to_datetime(d24[time_col_24]).dt.tz_localize(
-        "America/Los_Angeles", ambiguous="NaT", nonexistent="shift_forward"
-    ).dt.tz_convert("UTC")
+    if tz_24 == "America/Los_Angeles":
+        t24 = pd.to_datetime(d24[time_col_24]).dt.tz_localize(
+            "America/Los_Angeles", ambiguous="NaT", nonexistent="shift_forward"
+        ).dt.tz_convert("UTC")
+    else:
+        t24 = pd.to_datetime(d24[time_col_24], utc=True)
     d24["timestamp_utc"] = t24
 
     d25 = pd.read_csv(p25)
-    if time_col_25 in d25.columns:
-        t25 = pd.to_datetime(d25[time_col_25], utc=True)
-    else:
-        t25 = pd.to_datetime(d25[time_col_24]).dt.tz_localize(
+    if tz_25 == "America/Los_Angeles":
+        t25 = pd.to_datetime(d25[time_col_25]).dt.tz_localize(
             "America/Los_Angeles", ambiguous="NaT", nonexistent="shift_forward"
         ).dt.tz_convert("UTC")
+    else:
+        t25 = pd.to_datetime(d25[time_col_25], utc=True)
     d25["timestamp_utc"] = t25
 
     sub24 = d24[["timestamp_utc"] + val_cols].dropna(subset=["timestamp_utc"])
@@ -137,28 +147,37 @@ def build_clean_dataset() -> tuple[pd.DataFrame, dict]:
     """
     unit_stats = verify_meter_vs_inverters()
 
-    # 1. Meter stream
+    # 1. Meter stream (both 2024 and 2025 'measured_on' are recorded in America/Los_Angeles local time)
     m_df, m_stats = load_and_deduplicate_stream(
         "2107_meter_15m_data_2024.csv",
         "2107_meter_15m_data_2025.csv",
         ["meter_revenue_grade_ac_output_meter_149578"],
-        time_col_25="measured_on"
+        time_col_24="measured_on",
+        time_col_25="measured_on",
+        tz_24="America/Los_Angeles",
+        tz_25="America/Los_Angeles"
     )
 
-    # 2. Irradiance stream (POA)
+    # 2. Irradiance stream (POA: 2024 is America/Los_Angeles, 2025 is utc_measured_on in UTC)
     i_df, i_stats = load_and_deduplicate_stream(
         "2107_irradiance_data_2024.csv",
         "2107_irradiance_15m_data_2025.csv",
         ["poa_irradiance_o_149574"],
-        time_col_25="utc_measured_on"
+        time_col_24="measured_on",
+        time_col_25="utc_measured_on",
+        tz_24="America/Los_Angeles",
+        tz_25="UTC"
     )
 
-    # 3. Environment stream (ambient temp, wind speed, wind direction)
+    # 3. Environment stream (temp, wind: 2024 is America/Los_Angeles, 2025 is utc_measured_on in UTC)
     e_df, e_stats = load_and_deduplicate_stream(
         "2107_environment_data_2024.csv",
         "2107_environment_15m_data_2025.csv",
         ["ambient_temperature_o_149575", "wind_speed_o_149576", "wind_direction_o_149577"],
-        time_col_25="utc_measured_on"
+        time_col_24="measured_on",
+        time_col_25="utc_measured_on",
+        tz_24="America/Los_Angeles",
+        tz_25="UTC"
     )
 
     # 4. Join all streams on timestamp_utc
@@ -166,10 +185,13 @@ def build_clean_dataset() -> tuple[pd.DataFrame, dict]:
     df = df.rename(columns={
         "meter_revenue_grade_ac_output_meter_149578": "target_ac_power_kw",
         "poa_irradiance_o_149574": "poa_irradiance_wm2",
-        "ambient_temperature_o_149575": "ambient_temp_degc",
+        "ambient_temperature_o_149575": "ambient_temp_f",
         "wind_speed_o_149576": "wind_speed_mph",
         "wind_direction_o_149577": "wind_direction_deg"
     })
+
+    # Convert ambient temperature from Fahrenheit to Celsius: (F - 32) * 5/9
+    df["ambient_temp_degc"] = (df["ambient_temp_f"] - 32.0) * (5.0 / 9.0)
 
     # Convert wind speed from mph to m/s
     df["wind_speed_ms"] = df["wind_speed_mph"] * 0.44704
@@ -259,10 +281,11 @@ def build_clean_dataset() -> tuple[pd.DataFrame, dict]:
             "total_duplicates_removed": m_stats["duplicates_removed"] + i_stats["duplicates_removed"] + e_stats["duplicates_removed"]
         },
         "sensor_metadata": {
-            "ambient_temperature": "Available (ambient_temperature_o_149575, deg C)",
+            "ambient_temperature": "Available (ambient_temperature_o_149575 raw deg F converted to deg C via (F - 32) * 5/9)",
             "wind_speed": "Available (wind_speed_o_149576, mph converted to m/s)",
             "module_temperature": "Absent in physical sensor channels. Cell temperature estimated via pvlib.temperature.faiman(poa, temp_air, wind_speed) open-rack model assumption.",
-            "target_power": "Revenue-grade meter AC output (meter_revenue_grade_ac_output_meter_149578, kW)"
+            "target_power": "Revenue-grade meter AC output (meter_revenue_grade_ac_output_meter_149578, kW, localized from America/Los_Angeles to UTC)",
+            "timezone_alignment": "Both 2024 and 2025 meter files were localized from America/Los_Angeles (PST8PDT) to UTC, resolving earlier 7-8 hour phase shift."
         },
         "total_15m_rows": len(df_clean),
         "valid_train_rows": int(df_clean["is_valid_train"].sum()),
@@ -297,6 +320,7 @@ def upload_to_bigquery(df: pd.DataFrame, manifest: dict):
             bigquery.SchemaField("timestamp_utc", "TIMESTAMP", mode="REQUIRED"),
             bigquery.SchemaField("target_ac_power_kw", "FLOAT64", mode="NULLABLE"),
             bigquery.SchemaField("poa_irradiance_wm2", "FLOAT64", mode="NULLABLE"),
+            bigquery.SchemaField("ambient_temp_f", "FLOAT64", mode="NULLABLE"),
             bigquery.SchemaField("ambient_temp_degc", "FLOAT64", mode="NULLABLE"),
             bigquery.SchemaField("wind_speed_mph", "FLOAT64", mode="NULLABLE"),
             bigquery.SchemaField("wind_speed_ms", "FLOAT64", mode="NULLABLE"),
