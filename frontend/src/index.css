@@ -4,28 +4,51 @@
 
 @layer base {
   body {
-    @apply bg-slate-50 text-slate-900 antialiased font-sans;
+    background-color: #F8FAFC;
+    color: #111827;
+    @apply antialiased font-sans;
   }
-  
-  /* Strictly enforce tabular-nums across all metrics, tables, and numeric cards */
-  .tabular-nums, table, [data-numeric="true"], .font-mono {
+
+  /* Enforce tabular-nums across all financial figures and tables */
+  .tabular-nums,
+  table,
+  [data-numeric="true"],
+  .font-mono {
     font-variant-numeric: tabular-nums;
   }
 }
 
-/* Industrial Engineering Custom Scrollbars */
+/* Ensure Leaflet custom divIcon labels center cleanly with zero default box */
+.jeju-map-label {
+  background: transparent !important;
+  border: none !important;
+}
+
+.jeju-map-label > div {
+  transform: translate(-50%, -50%);
+}
+
+/* Keep Leaflet attribution subtle and readable */
+.leaflet-control-attribution {
+  font-size: 9px !important;
+  background: rgba(255, 255, 255, 0.75) !important;
+  color: #64748B !important;
+  border-top-left-radius: 6px;
+}
+
+/* Clean minimalist scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #F1F5F9;
+  background: #F8FAFC;
 }
 
 ::-webkit-scrollbar-thumb {
   background: #CBD5E1;
-  border-radius: 3px;
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {

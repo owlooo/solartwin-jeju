@@ -1,39 +1,103 @@
-import React, { useState } from 'react';
-import { Header } from './components/Header';
-import { DesignView } from './components/views/DesignView';
-import { DiagnosisView } from './components/views/DiagnosisView';
-import { ModelValidationView } from './components/views/ModelValidationView';
+import React, { useState, Suspense, lazy } from 'react';
+import { Header, ActivePage } from './components/Header';
+import { OnboardingWizard, WizardStep } from './components/OnboardingWizard';
+import { JejuSiteConfig } from './data/jejuConfig';
+import { PhysicalSimulationResponse } from './types/api';
+
+const RiskReportView = lazy(() =>
+  import('./components/views/RiskReportView').then((m) => ({ default: m.RiskReportView }))
+);
+const ValidationReportView = lazy(() =>
+  import('./components/views/ValidationReportView').then((m) => ({
+    default: m.ValidationReportView,
+  }))
+);
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'design' | 'diagnosis' | 'validation'>('design');
+  const [activePage, setActivePage] = useState<ActivePage>('wizard');
+  const [wizardStep, setWizardStep] = useState<WizardStep>(1);
+  const [selectedSiteId, setSelectedSiteId] = useState<JejuSiteConfig['id']>('jeju_gyorae');
+  const [selectedStrategyId, setSelectedStrategyId] = useState<'strategy_a' | 'strategy_b'>(
+    'strategy_a'
+  );
+
+  // Persisted simulation state so navigating to/from expert reports keeps Step 3 intact
+  const [tiltDeg, setTiltDeg] = useState<number>(25);
+  const [azimuthDeg, setAzimuthDeg] = useState<number>(180);
+  const [simA, setSimA] = useState<PhysicalSimulationResponse | null>(null);
+  const [simB, setSimB] = useState<PhysicalSimulationResponse | null>(null);
+
+  const handleResetWizard = () => {
+    setActivePage('wizard');
+    setWizardStep(1);
+    setSelectedSiteId('jeju_gyorae');
+    setSelectedStrategyId('strategy_a');
+    setTiltDeg(25);
+    setAzimuthDeg(180);
+    setSimA(null);
+    setSimB(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleNavigate = (page: ActivePage) => {
+    setActivePage(page);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 font-sans selection:bg-solar-500 selection:text-white">
-      {/* Engineering Header */}
-      <Header activeTab={activeTab} onTabChange={setActiveTab} />
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#111827] font-sans">
+      <Header
+        activePage={activePage}
+        onNavigate={handleNavigate}
+        onResetWizard={handleResetWizard}
+      />
 
-      {/* Main View Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {activeTab === 'design' && <DesignView />}
-        {activeTab === 'diagnosis' && <DiagnosisView />}
-        {activeTab === 'validation' && <ModelValidationView />}
+      <main className="flex-1 max-w-5xl w-full mx-auto px-5 sm:px-6 py-8 sm:py-12">
+        {activePage === 'wizard' && (
+          <OnboardingWizard
+            step={wizardStep}
+            onStepChange={setWizardStep}
+            selectedSiteId={selectedSiteId}
+            onSelectSiteId={setSelectedSiteId}
+            selectedStrategyId={selectedStrategyId}
+            onSelectStrategyId={setSelectedStrategyId}
+            tiltDeg={tiltDeg}
+            onTiltDegChange={setTiltDeg}
+            azimuthDeg={azimuthDeg}
+            onAzimuthDegChange={setAzimuthDeg}
+            simA={simA}
+            simB={simB}
+            onSimResults={(a, b) => {
+              setSimA(a);
+              setSimB(b);
+            }}
+            onNavigateReport={handleNavigate}
+          />
+        )}
+
+        {activePage !== 'wizard' && (
+          <Suspense
+            fallback={
+              <div className="py-20 text-center space-y-3">
+                <div className="h-7 w-7 border-2 border-[#D97706] border-t-transparent rounded-full animate-spin mx-auto" />
+                <p className="text-sm text-slate-500">상세 보고서를 불러오는 중입니다...</p>
+              </div>
+            }
+          >
+            {activePage === 'risk_report' && (
+              <RiskReportView onBack={() => handleNavigate('wizard')} />
+            )}
+            {activePage === 'validation_report' && (
+              <ValidationReportView onBack={() => handleNavigate('wizard')} />
+            )}
+          </Suspense>
+        )}
       </main>
 
-      {/* Industrial Footer */}
-      <footer className="bg-slate-900 border-t border-slate-800 text-slate-400 text-xs py-4">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-3 font-mono">
-          <div>
-            <span>SolarTwin JEJU · Production AI Digital Twin Platform</span>
-          </div>
-          <div className="flex items-center space-x-4 text-[11px]">
-            <span>FastAPI Backend (8001)</span>
-            <span>•</span>
-            <span>React Three Fiber 3D</span>
-            <span>•</span>
-            <span>Vertex AI gemini-3.8-flash</span>
-            <span>•</span>
-            <span>Google ADK 2.16.0</span>
-          </div>
+      <footer className="border-t border-slate-200/80 bg-white py-6 text-xs text-slate-400">
+        <div className="max-w-5xl mx-auto px-5 sm:px-6 flex flex-wrap items-center justify-between gap-3">
+          <span>SolarTwin JEJU · 제주 태양광 투자 의사결정 시뮬레이터</span>
+          <span>제주 TMY 물리 시뮬레이션 · PVDAQ 2107 실측 검증 · 결정론적 재무 엔진</span>
         </div>
       </footer>
     </div>
