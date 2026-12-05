@@ -1,0 +1,481 @@
+"""
+SolarTwin JEJU - Deterministic Tool Layer & BigQuery Query Tools
+Compatible with Google ADK 2.x and Pydantic validation.
+Strictly NO mock data: queries real BigQuery dataset or genuine local Parquet snapshots.
+"""
+
+import json
+import logging
+import os
+from pathlib import Path
+from typing import Dict, Any, Optional, List
+
+import numpy as np
+import pandas as pd
+from google.adk.tools import ToolContext
+
+from backend.engines.physics import (
+    simulate_jeju_preset_system,
+    PVDAQ_2107_CONFIG
+)
+from backend.engines.finance import (
+    analyze_jeju_business_feasibility,
+    validate_system_capacity
+)
+
+logger = logging.getLogger(__name__)
+
+# Paths
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+DATA_DIR = BASE_DIR / "data"
+PRESETS_DIR = DATA_DIR / "presets"
+MANIFESTS_DIR = DATA_DIR / "manifests"
+PARQUET_CLEAN_PATH = DATA_DIR / "pvdaq_2107_clean.parquet"
+EVAL_MANIFEST_PATH = MANIFESTS_DIR / "pvdaq_2107_eval.json"
+PRESETS_JSON_PATH = PRESETS_DIR / "jeju_presets.json"
+
+# BigQuery Settings
+GCP_PROJECT = os.environ.get("GCP_PROJECT", "iceu-548")
+BQ_DATASET = os.environ.get("BQ_DATASET", "solartwin_jeju_agy")
+BQ_TABLE = f"{GCP_PROJECT}.{BQ_DATASET}.pvdaq_2107_clean"
+
+# Auto-detect ADC credentials if not set
+if "GOOGLE_APPLICATION_CREDENTIALS" not in os.environ:
+    try:
+        adc_path = Path(os.environ.get("APPDATA", "")) / "gcloud" / "application_default_credentials.json"
+        if adc_path.exists():
+            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(adc_path)
+    except Exception:
+        pass
+
+
+def simulate_jeju_design_tool(
+    preset_id: str = "jeju_gyorae",
+    tilt_deg: float = 25.0,
+    azimuth_deg: float = 180.0,
+    module_count: int = 160,
+    module_watt: float = 625.0,
+    inverter_ac_kw: float = 100.0,
+    tool_context: Optional[ToolContext] = None
+) -> Dict[str, Any]:
+    """
+    Simulates annual and monthly physics generation for a Jeju solar installation using pvlib.
+    Calculates deterministic annual generation (kWh), capacity factor, and system DC capacity (kW).
+    
+    Args:
+        preset_id: Site preset ID ('jeju_gyorae', 'jeju_haengwon', 'jeju_susan')
+        tilt_deg: Panel tilt angle in degrees (0 to 90)
+        azimuth_deg: Panel azimuth angle (180 = South)
+        module_count: Number of solar panels (e.g. 160)
+        module_watt: Watt-peak per panel (e.g. 625 W)
+        inverter_ac_kw: Inverter AC rated capacity in kW (e.g. 100 kW)
+    """
+    # 1. Validate presets
+    weather_file = PRESETS_DIR / f"jeju_weather_{preset_id}.parquet"
+    if not weather_file.exists():
+        preset_id = "jeju_gyorae"
+        weather_file = PRESETS_DIR / f"jeju_weather_{preset_id}.parquet"
+
+    # Coordinates mapping
+    coords = {
+        "jeju_gyorae": (33.4351, 126.6886, "조천읍 교래리 중산간"),
+        "jeju_haengwon": (33.5574, 126.8090, "구좌읍 행원리 동북부 해안"),
+        "jeju_susan": (33.4467, 126.8803, "성산읍 수산리 동부 내륙")
+    }
+    lat, lon, site_name = coords.get(preset_id, coords["jeju_gyorae"])
+    
+    # 2. Run deterministic pvlib simulation
+    weather_df = pd.read_parquet(weather_file)
+    sim_result = simulate_jeju_preset_system(
+        lat=lat,
+        lon=lon,
+        tilt_deg=tilt_deg,
+        azimuth_deg=azimuth_deg,
+        module_count=module_count,
+        module_watt=module_watt,
+        inverter_ac_kw=inverter_ac_kw,
+        weather_df=weather_df
+    )
+    
+    result = {
+        "preset_id": preset_id,
+        "site_name": site_name,
+        "system_dc_kw": sim_result["system_dc_kw"],
+        "inverter_ac_kw": inverter_ac_kw,
+        "tilt_deg": tilt_deg,
+        "azimuth_deg": azimuth_deg,
+        "module_count": module_count,
+        "module_watt": module_watt,
+        "annual_generation_kwh": sim_result["annual_generation_kwh"],
+        "capacity_factor": sim_result["capacity_factor"],
+        "capacity_factor_pct": f"{sim_result['capacity_factor'] * 100:.2f}%",
+        "monthly_generation_kwh": sim_result["monthly_generation_kwh"]
+    }
+    
+    # Update ADK shared state if context is present
+    if tool_context is not None and hasattr(tool_context, "state"):
+        tool_context.state["design_result"] = result
+        tool_context.state["annual_generation_kwh"] = sim_result["annual_generation_kwh"]
+        tool_context.state["dc_capacity_kw"] = sim_result["system_dc_kw"]
+        
+    return result
+
+
+def analyze_jeju_financial_feasibility_tool(
+    annual_unconstrained_generation_kwh: float,
+    module_count: int = 160,
+    module_watt: float = 625.0,
+    capex_krw: float = 130_000_000.0,
+    annual_opex_krw: float = 2_000_000.0,
+    discount_rate: float = 0.05,
+    project_years: int = 20,
+    smp_krw_per_kwh: float = 137.0,
+    rec_krw_per_rec: float = 73_000.0,
+    rec_weight: float = 1.2,
+    tool_context: Optional[ToolContext] = None
+) -> Dict[str, Any]:
+    """
+    Computes deterministic financial feasibility and 0%, 5%, 10% curtailment loss scenarios for Jeju.
+    Evaluates 20-year cash flows, NPV, IRR, and payback period using numpy-financial.
+    Strictly prevents double-counting between SMP/REC and PPA.
+    
+    Args:
+        annual_unconstrained_generation_kwh: Baseline annual generation from physical model
+        module_count: Number of modules
+        module_watt: Module rating in Watts
+        capex_krw: Initial capital expenditure in KRW (default 130,000,000)
+        annual_opex_krw: Annual operating cost in KRW (default 2,000,000)
+        discount_rate: Discount rate (default 0.05)
+        project_years: Project lifetime in years (default 20)
+        smp_krw_per_kwh: System Marginal Price (KRW/kWh, default 137.0)
+        rec_krw_per_rec: Renewable Energy Certificate price (KRW/REC, default 73,000)
+        rec_weight: REC weight multiplier (default 1.2)
+    """
+    feasibility = analyze_jeju_business_feasibility(
+        module_count=module_count,
+        module_watt=module_watt,
+        annual_unconstrained_generation_kwh=annual_unconstrained_generation_kwh,
+        capex_krw=capex_krw,
+        annual_opex_krw=annual_opex_krw,
+        discount_rate=discount_rate,
+        project_years=project_years,
+        revenue_mode="merchant",
+        smp_krw_per_kwh=smp_krw_per_kwh,
+        rec_krw_per_rec=rec_krw_per_rec,
+        rec_weight=rec_weight,
+        curtailment_scenarios=[0.0, 0.05, 0.10]
+    )
+    
+    # Format cleaner scenarios for agent interpretation
+    summary_scenarios = []
+    for sc in feasibility["scenarios"]:
+        summary_scenarios.append({
+            "curtailment_rate": sc["curtailment_pct"],
+            "annual_generation_kwh": sc["annual_generation_kwh"],
+            "annual_revenue_krw": sc["annual_revenue_year1_krw"],
+            "annual_revenue_loss_krw": sc["annual_revenue_loss_krw"],
+            "npv_krw": sc["npv_krw"],
+            "npv_loss_krw": sc["npv_loss_krw"],
+            "irr_pct": sc["irr_pct"],
+            "payback_years": sc["payback_years"]
+        })
+        
+    result = {
+        "effective_unit_price_krw_per_kwh": feasibility["revenue_structure"]["effective_unit_price_krw_per_kwh"],
+        "unconstrained_annual_generation_kwh": feasibility["unconstrained_annual_generation_kwh"],
+        "capex_krw": capex_krw,
+        "scenarios": summary_scenarios
+    }
+    
+    if tool_context is not None and hasattr(tool_context, "state"):
+        tool_context.state["financial_result"] = result
+        
+    return result
+
+
+def query_pvdaq_anomalies_and_loss_tool(
+    target_date: str = "2025-08-16",
+    anomaly_threshold: float = 0.15,
+    tool_context: Optional[ToolContext] = None
+) -> Dict[str, Any]:
+    """
+    Queries real PVDAQ 2107 operational data for a specific date from BigQuery
+    (or local verified Parquet snapshot) and detects anomalies (offline inverters, clipping,
+    stale sensor readings, severe model residual deviation). Computes actual vs expected generation loss.
+    
+    Args:
+        target_date: Date to inspect in 'YYYY-MM-DD' format (e.g. '2025-08-16' or '2024-10-18')
+        anomaly_threshold: Residual deviation threshold fraction (default 0.15 = 15%)
+    """
+    df_day = None
+    source_used = "BigQuery"
+    
+    # 1. Try BigQuery query
+    try:
+        from google.cloud import bigquery
+        client = bigquery.Client(project=GCP_PROJECT)
+        query = f"""
+            SELECT 
+                timestamp_utc,
+                target_ac_power_kw,
+                pvlib_sim_ac_power_kw,
+                poa_irradiance_wm2,
+                ambient_temp_degc,
+                wind_speed_ms,
+                is_day,
+                flag_stale,
+                flag_out_of_bounds,
+                flag_night_anomaly,
+                flag_inverter_offline,
+                residual_kw
+            FROM `{BQ_TABLE}`
+            WHERE DATE(timestamp_utc) = '{target_date}'
+            ORDER BY timestamp_utc
+        """
+        query_job = client.query(query)
+        df_day = query_job.to_dataframe()
+        if len(df_day) == 0:
+            logger.warning(f"BigQuery returned 0 rows for {target_date}, checking local parquet.")
+            df_day = None
+    except Exception as bq_err:
+        logger.warning(f"BigQuery query failed ({bq_err}). Falling back to local verified Parquet snapshot.")
+        df_day = None
+
+    # 2. Safe local Parquet fallback (identical verified data)
+    if df_day is None or len(df_day) == 0:
+        source_used = "LocalParquet"
+        if PARQUET_CLEAN_PATH.exists():
+            full_df = pd.read_parquet(PARQUET_CLEAN_PATH)
+            full_df["date_str"] = pd.to_datetime(full_df["timestamp_utc"]).dt.strftime("%Y-%m-%d")
+            df_day = full_df[full_df["date_str"] == target_date].copy()
+        else:
+            raise FileNotFoundError(f"Neither BigQuery nor {PARQUET_CLEAN_PATH} available.")
+
+    if len(df_day) == 0:
+        return {
+            "error": f"No data found for target_date={target_date}.",
+            "target_date": target_date,
+            "data_source": source_used
+        }
+
+    # Ensure timestamp is datetime
+    df_day["timestamp_utc"] = pd.to_datetime(df_day["timestamp_utc"])
+    df_day = df_day.sort_values("timestamp_utc")
+
+    # 3. Energy calculations: 15-minute intervals -> factor 0.25 hour
+    actual_power = df_day["target_ac_power_kw"].clip(lower=0.0)
+    expected_power = df_day["pvlib_sim_ac_power_kw"].clip(lower=0.0)
+    
+    # Total daily generation
+    actual_daily_kwh = float(round((actual_power * 0.25).sum(), 2))
+    expected_daily_kwh = float(round((expected_power * 0.25).sum(), 2))
+    
+    # Daylight rows
+    day_mask = df_day["is_day"] == 1
+    df_daylight = df_day[day_mask]
+    
+    # Anomaly conditions
+    stale_mask = df_day["flag_stale"] == 1
+    offline_mask = df_day["flag_inverter_offline"] == 1
+    high_residual_mask = (df_day["residual_kw"] > 50.0) & day_mask
+    
+    is_anomaly_series = stale_mask | offline_mask | high_residual_mask
+    anomaly_count = int(is_anomaly_series.sum())
+    
+    # Loss calculation
+    energy_loss_kwh = max(0.0, float(round(expected_daily_kwh - actual_daily_kwh, 2)))
+    loss_pct = round((energy_loss_kwh / expected_daily_kwh * 100.0), 2) if expected_daily_kwh > 0 else 0.0
+
+    # Categorize anomaly windows
+    anomaly_windows = []
+    in_window = False
+    window_start = None
+    window_points = []
+    
+    for idx, row in df_day.iterrows():
+        anom = is_anomaly_series.loc[idx]
+        if anom:
+            if not in_window:
+                in_window = True
+                window_start = row["timestamp_utc"]
+            window_points.append(row)
+        else:
+            if in_window:
+                in_window = False
+                w_df = pd.DataFrame(window_points)
+                mean_res = float(round(w_df["residual_kw"].mean(), 2))
+                w_loss = float(round(((w_df["pvlib_sim_ac_power_kw"] - w_df["target_ac_power_kw"]).clip(lower=0.0) * 0.25).sum(), 2))
+                anomaly_type = "inverter_offline" if (w_df["flag_inverter_offline"] == 1).any() else ("stale_sensor" if (w_df["flag_stale"] == 1).any() else "power_degradation")
+                anomaly_windows.append({
+                    "start_time": window_start.strftime("%Y-%m-%d %H:%M:%S UTC"),
+                    "end_time": w_df["timestamp_utc"].iloc[-1].strftime("%Y-%m-%d %H:%M:%S UTC"),
+                    "anomaly_type": anomaly_type,
+                    "point_count": len(w_df),
+                    "mean_residual_kw": mean_res,
+                    "estimated_loss_kwh": w_loss
+                })
+                window_points = []
+                
+    if in_window and window_points:
+        w_df = pd.DataFrame(window_points)
+        mean_res = float(round(w_df["residual_kw"].mean(), 2))
+        w_loss = float(round(((w_df["pvlib_sim_ac_power_kw"] - w_df["target_ac_power_kw"]).clip(lower=0.0) * 0.25).sum(), 2))
+        anomaly_type = "inverter_offline" if (w_df["flag_inverter_offline"] == 1).any() else "power_degradation"
+        anomaly_windows.append({
+            "start_time": window_start.strftime("%Y-%m-%d %H:%M:%S UTC"),
+            "end_time": w_df["timestamp_utc"].iloc[-1].strftime("%Y-%m-%d %H:%M:%S UTC"),
+            "anomaly_type": anomaly_type,
+            "point_count": len(w_df),
+            "mean_residual_kw": mean_res,
+            "estimated_loss_kwh": w_loss
+        })
+
+    result = {
+        "site_id": 2107,
+        "site_name": "PVDAQ 2107 Arbuckle, CA (893 kW DC)",
+        "target_date": target_date,
+        "data_source": source_used,
+        "total_data_points": len(df_day),
+        "daylight_points": int(day_mask.sum()),
+        "anomaly_points": anomaly_count,
+        "actual_daily_generation_kwh": actual_daily_kwh,
+        "expected_daily_generation_kwh": expected_daily_kwh,
+        "daily_generation_loss_kwh": energy_loss_kwh,
+        "daily_generation_loss_pct": f"{loss_pct}%",
+        "peak_poa_irradiance_wm2": float(round(df_day["poa_irradiance_wm2"].max(), 2)),
+        "max_residual_kw": float(round(df_day["residual_kw"].max(), 2)),
+        "anomaly_windows": anomaly_windows,
+        "system_status": "FAULT_DETECTED" if anomaly_count > 0 else "NORMAL"
+    }
+
+    if tool_context is not None and hasattr(tool_context, "state"):
+        tool_context.state["diagnosis_result"] = result
+        tool_context.state["daily_loss_kwh"] = energy_loss_kwh
+        tool_context.state["loss_pct"] = loss_pct
+        
+    return result
+
+
+def calculate_operational_loss_revenue_tool(
+    daily_loss_kwh: float,
+    smp_krw_per_kwh: float = 137.0,
+    rec_krw_per_rec: float = 73_000.0,
+    rec_weight: float = 1.2,
+    outage_days: int = 1,
+    tool_context: Optional[ToolContext] = None
+) -> Dict[str, Any]:
+    """
+    Calculates deterministic financial revenue loss in KRW resulting from operational downtime or clipping anomalies.
+    Applies standard Jeju market rate: SMP + (REC / 1000 * REC_weight).
+    
+    Args:
+        daily_loss_kwh: Daily ungenerated energy in kWh
+        smp_krw_per_kwh: Current SMP price (KRW/kWh, default 137.0)
+        rec_krw_per_rec: Current REC price (KRW/REC, default 73,000)
+        rec_weight: REC weighting multiplier (default 1.2)
+        outage_days: Number of days outage persists (default 1)
+    """
+    effective_unit_price = smp_krw_per_kwh + ((rec_krw_per_rec / 1000.0) * rec_weight)
+    daily_revenue_loss_krw = round(daily_loss_kwh * effective_unit_price)
+    total_revenue_loss_krw = round(daily_revenue_loss_krw * outage_days)
+    thirty_day_projected_loss_krw = round(daily_revenue_loss_krw * 30)
+
+    result = {
+        "daily_loss_kwh": daily_loss_kwh,
+        "effective_unit_price_krw": round(effective_unit_price, 2),
+        "daily_revenue_loss_krw": daily_revenue_loss_krw,
+        "total_revenue_loss_krw": total_revenue_loss_krw,
+        "thirty_day_projected_loss_krw": thirty_day_projected_loss_krw,
+        "outage_days": outage_days
+    }
+
+    if tool_context is not None and hasattr(tool_context, "state"):
+        tool_context.state["operational_loss_financials"] = result
+
+    return result
+
+
+def analyze_inverter_fault_mitigation_tool(
+    anomaly_type: str = "inverter_offline",
+    fault_point_count: int = 17,
+    peak_poa_wm2: float = 950.0,
+    tool_context: Optional[ToolContext] = None
+) -> Dict[str, Any]:
+    """
+    Provides deterministic engineering diagnosis and physical mitigation recommendations
+    for solar plant anomalies (inverter offline, sensor stale, severe residual deviation).
+    
+    Args:
+        anomaly_type: Type of anomaly detected ('inverter_offline', 'stale_sensor', 'power_degradation')
+        fault_point_count: Number of 15-minute intervals affected
+        peak_poa_wm2: Peak plane-of-array irradiance during fault
+    """
+    fault_duration_hours = round(fault_point_count * 0.25, 2)
+    recommendations = []
+
+    if anomaly_type == "inverter_offline":
+        recommendations = [
+            "Inspect DC disconnect switches and string combiner box fuses.",
+            "Verify AC circuit breaker trip logs at ABB TRIO inverter bank.",
+            f"Cross-check thermal derating sensors under peak irradiance ({peak_poa_wm2} W/m²).",
+            "Perform insulation resistance test (Megger test) on DC string cables."
+        ]
+    elif anomaly_type == "stale_sensor":
+        recommendations = [
+            "Check RS-485 Modbus RTU communication loop for signal termination issues.",
+            "Verify pyranometer calibration and cleanse optical dome from soiling/dust.",
+            "Inspect data logger gateway buffer and NTP time synchronization."
+        ]
+    else: # power_degradation
+        recommendations = [
+            "Perform drone thermal imaging (IR) survey to detect module bypass diode failures or hot spots.",
+            "Verify string voltage open-circuit (Voc) symmetry across parallel strings.",
+            "Inspect for severe surface soiling or partial vegetation shading."
+        ]
+
+    result = {
+        "anomaly_type": anomaly_type,
+        "fault_duration_hours": fault_duration_hours,
+        "peak_poa_wm2": peak_poa_wm2,
+        "urgency_level": "HIGH" if fault_duration_hours >= 2.0 else "MEDIUM",
+        "engineering_recommendations": recommendations
+    }
+
+    if tool_context is not None and hasattr(tool_context, "state"):
+        tool_context.state["mitigation_recommendations"] = result
+
+    return result
+
+
+def get_model_validation_benchmark_tool(
+    tool_context: Optional[ToolContext] = None
+) -> Dict[str, Any]:
+    """
+    Reads genuine evaluation benchmark metrics for PVDAQ 2107 from data/manifests/pvdaq_2107_eval.json.
+    Provides rigorous comparison of 4 models on identical unseen chronological test set (4,800 rows)
+    and demonstrates cumulative learning improvement from Hybrid v1 to v2.
+    """
+    if not EVAL_MANIFEST_PATH.exists():
+        raise FileNotFoundError(f"Evaluation manifest not found at {EVAL_MANIFEST_PATH}")
+        
+    with open(EVAL_MANIFEST_PATH, "r", encoding="utf-8") as f:
+        eval_data = json.load(f)
+        
+    result = {
+        "site_id": eval_data["site_id"],
+        "site_name": eval_data["site_name"],
+        "target_variable": eval_data["target_variable"],
+        "test_period": eval_data["test_set"]["period"],
+        "test_rows": eval_data["test_set"]["rows"],
+        "comparison_table": eval_data["comparison_table"],
+        "best_model": eval_data["best_model"],
+        "cumulative_learning_delta": eval_data["cumulative_learning_delta"]
+    }
+    
+    if tool_context is not None and hasattr(tool_context, "state"):
+        tool_context.state["benchmark_result"] = result
+        tool_context.state["best_model_name"] = eval_data["best_model"]["name"]
+        
+    return result
+
+

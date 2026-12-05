@@ -1,10 +1,28 @@
 """
 SolarTwin JEJU - Pydantic Data Contracts & API Schemas
-Aligns with docs/SPEC_AND_CONTRACTS.md
+Aligns with docs/SPEC_AND_CONTRACTS.md and AGENTS.md
 """
 
-from typing import List, Dict, Optional, Any
+from typing import List, Dict, Optional, Any, Literal
 from pydantic import BaseModel, Field
+
+
+# --- Preset & Metadata Schemas ---
+class PresetItem(BaseModel):
+    id: str
+    name: str
+    lat: float
+    lon: float
+    module_count: int
+    module_watt: float
+    inverter_ac_kw: float
+    tilt_deg: float
+    azimuth_deg: float
+
+
+class PresetsResponse(BaseModel):
+    presets: List[PresetItem]
+    market_assumptions: Dict[str, Any]
 
 
 # --- Screen 1: Physical Simulation & Financials ---
@@ -65,15 +83,74 @@ class ModelMetric(BaseModel):
 
 class MLCompareResponse(BaseModel):
     evaluation_title: str
+    site_id: int
     site_name: str
-    test_period: str
-    comparison_table: List[Dict[str, Any]]
+    target_variable: str
+    target_unit: str
+    test_set: Dict[str, Any]
+    splits_summary: Dict[str, Any]
     models: Dict[str, Any]
+    comparison_table: List[Dict[str, Any]]
     cumulative_learning_delta: Dict[str, Any]
     best_model: Dict[str, Any]
+    evaluated_at: str
 
 
-# --- Screen 3: Agent Anomaly Diagnosis ---
-class AnomalyDiagnosisRequest(BaseModel):
-    target_date: str = Field(..., description="Date to diagnose (YYYY-MM-DD)")
-    anomaly_threshold: float = Field(default=0.15, description="Residual deviation threshold")
+# --- Screen 2 & 3: Historical Replay & Anomaly Windows ---
+class MonitorReplayItem(BaseModel):
+    timestamp_utc: str
+    actual_ac_power_kw: float
+    predicted_ac_power_kw: float
+    pvlib_sim_ac_power_kw: Optional[float] = None
+    poa_irradiance_wm2: float
+    ambient_temp_degc: float
+    wind_speed_ms: float
+    is_anomaly: bool
+    anomaly_type: Optional[str] = None
+    residual_kw: float
+
+
+class AnomalyWindowItem(BaseModel):
+    start_time: str
+    end_time: str
+    anomaly_type: str
+    point_count: int
+    mean_residual_kw: float
+    estimated_loss_kwh: float
+
+
+class MonitorReplayResponse(BaseModel):
+    site_id: int = 2107
+    site_name: str = "Arbuckle, California (893 kW DC)"
+    period_start: str
+    period_end: str
+    total_points: int
+    anomaly_points: int
+    timeseries: List[MonitorReplayItem]
+    anomaly_windows: List[AnomalyWindowItem]
+    summary: Dict[str, Any]
+
+
+# --- Screen 3: Agent Analysis & SSE Streaming ---
+class AgentAnalyzeStreamRequest(BaseModel):
+    scenario: Literal["scenario_a", "scenario_b"] = Field(
+        default="scenario_b",
+        description="'scenario_a': New site investment review; 'scenario_b': Operational plant diagnosis"
+    )
+    preset_id: Optional[str] = Field(default="jeju_gyorae", description="For scenario_a: Preset ID")
+    tilt_deg: Optional[float] = Field(default=25.0, description="For scenario_a: Tilt degrees")
+    azimuth_deg: Optional[float] = Field(default=180.0, description="For scenario_a: Azimuth degrees")
+    module_count: Optional[int] = Field(default=160, description="For scenario_a: Module count")
+    module_watt: Optional[float] = Field(default=625.0, description="For scenario_a: Module Watt")
+    inverter_ac_kw: Optional[float] = Field(default=100.0, description="For scenario_a: Inverter AC capacity")
+    capex_krw: Optional[float] = Field(default=130_000_000.0, description="For scenario_a: CAPEX")
+    annual_opex_krw: Optional[float] = Field(default=2_000_000.0, description="For scenario_a: OPEX")
+    target_date: Optional[str] = Field(default="2025-10-15", description="For scenario_b: Date to diagnose (YYYY-MM-DD)")
+    anomaly_threshold: Optional[float] = Field(default=0.15, description="For scenario_b: Residual deviation threshold")
+
+
+class AgentEventPayload(BaseModel):
+    event: str = Field(description="Event category: status, thought, tool_call, tool_result, state_update, validation, message, final_report, done, error")
+    author: str = Field(description="Agent or system author")
+    timestamp: str
+    data: Dict[str, Any]
