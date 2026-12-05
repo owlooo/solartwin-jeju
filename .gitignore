@@ -1,0 +1,10 @@
+.env
+*.json
+!data/presets/*.json
+!data/manifests/*.json
+data/raw/
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/

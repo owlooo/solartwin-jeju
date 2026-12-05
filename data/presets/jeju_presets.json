@@ -1,0 +1,47 @@
+{
+  "presets": [
+    {
+      "id": "jeju_gyorae",
+      "name": "조천읍 교래리 중산간",
+      "lat": 33.4351,
+      "lon": 126.6886,
+      "module_count": 160,
+      "module_watt": 625,
+      "inverter_ac_kw": 100,
+      "tilt_deg": 25,
+      "azimuth_deg": 180
+    },
+    {
+      "id": "jeju_haengwon",
+      "name": "구좌읍 행원리 동북부 해안",
+      "lat": 33.5574,
+      "lon": 126.8090,
+      "module_count": 160,
+      "module_watt": 625,
+      "inverter_ac_kw": 100,
+      "tilt_deg": 25,
+      "azimuth_deg": 180
+    },
+    {
+      "id": "jeju_susan",
+      "name": "성산읍 수산리 동부 내륙",
+      "lat": 33.4467,
+      "lon": 126.8803,
+      "module_count": 160,
+      "module_watt": 625,
+      "inverter_ac_kw": 100,
+      "tilt_deg": 25,
+      "azimuth_deg": 180
+    }
+  ],
+  "market_assumptions": {
+    "smp_krw_per_kwh": 137,
+    "rec_krw_per_rec": 73000,
+    "rec_weight": 1.2,
+    "project_years": 20,
+    "discount_rate": 0.05,
+    "capex_krw": 130000000,
+    "annual_opex_krw": 2000000,
+    "curtailment_loss_rate_scenarios": [0.0, 0.05, 0.10]
+  }
+}
