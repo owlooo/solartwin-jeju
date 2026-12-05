@@ -1,8 +1,10 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { Crosshair, Maximize2, AlertTriangle } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { GeoJSONGeometry, ParcelPackResponse } from '../../types/api';
 import { sqmToPyeong } from '../../data/jejuConfig';
+import { AnimatedNumber, SPRING_SMOOTH, SPRING_SNAPPY } from '../../lib/motion';
 
 interface JejuAerialMapProps {
   packResult: ParcelPackResponse | null;
@@ -17,6 +19,12 @@ const ARCGIS_SATELLITE_URL =
   'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 
 const DEFAULT_JEJU_CENTER: [number, number] = [33.438313, 126.673107];
+
+const SCAN_MESSAGES = [
+  '실제 지적도 경계 추출 중...',
+  '동지 음영 이격 계산 중...',
+  '625W 모듈 비정형 패킹 중...',
+];
 
 function hasGeoCoordinates(geom: GeoJSONGeometry | null | undefined): geom is GeoJSONGeometry {
   return Boolean(geom && Array.isArray(geom.coordinates) && geom.coordinates.length > 0);
@@ -34,6 +42,19 @@ export const JejuAerialMap: React.FC<JejuAerialMapProps> = ({
   const mapRef = useRef<L.Map | null>(null);
   const overlayGroupRef = useRef<L.LayerGroup | null>(null);
   const lastFittedPnuRef = useRef<string | null>(null);
+
+  const [scanMsgIdx, setScanMsgIdx] = useState<number>(0);
+
+  useEffect(() => {
+    if (!loading) {
+      setScanMsgIdx(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setScanMsgIdx((prev) => (prev + 1) % SCAN_MESSAGES.length);
+    }, 650);
+    return () => clearInterval(timer);
+  }, [loading]);
 
   const activePacking =
     packResult?.feasible
@@ -120,7 +141,6 @@ export const JejuAerialMap: React.FC<JejuAerialMapProps> = ({
 
     // 1. Real Cadastral Parcel Boundary (parcel_geojson)
     if (hasGeoCoordinates(packResult.parcel_geojson)) {
-      // Subtle dark halo for crisp contrast over satellite imagery
       L.geoJSON(packResult.parcel_geojson as any, {
         interactive: false,
         style: {
@@ -200,40 +220,95 @@ export const JejuAerialMap: React.FC<JejuAerialMapProps> = ({
             </span>
           </div>
 
-          {showPanels && activePacking && (
-            <div className="rounded-full bg-[#111827]/90 px-3 py-1.5 text-xs font-semibold text-white shadow-sm backdrop-blur tabular-nums">
-              {activePacking.module_count}장 · 유휴부지 {activePacking.idle_area_pct}%
-            </div>
-          )}
+          <AnimatePresence>
+            {showPanels && activePacking && (
+              <motion.div
+                initial={{ opacity: 0, scale: 0.92 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.92 }}
+                transition={SPRING_SNAPPY}
+                className="rounded-full bg-[#111827]/90 px-3 py-1.5 text-xs font-semibold text-white shadow-sm backdrop-blur tabular-nums"
+              >
+                <AnimatedNumber value={activePacking.module_count} format={(n) => `${Math.round(n)}장`} />
+                {' · 유휴부지 '}
+                <AnimatedNumber value={activePacking.idle_area_pct} format={(n) => `${n.toFixed(1)}%`} />
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       )}
 
       {/* Top-Right Recenter Button */}
-      <button
+      <motion.button
         type="button"
         onClick={handleRecenter}
+        whileTap={{ scale: 0.94 }}
+        transition={SPRING_SNAPPY}
         title="필지 경계에 맞추기"
         className="absolute right-3 top-3 z-[400] flex items-center gap-1.5 rounded-full bg-white/95 px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm border border-slate-200/80 hover:bg-white hover:text-[#111827] transition-colors"
       >
         <Crosshair className="h-3.5 w-3.5 text-[#D97706]" />
         <span>필지 맞춤</span>
-      </button>
+      </motion.button>
 
-      {/* Leaflet Canvas Map */}
+      {/* Leaflet Canvas Map (never transformed directly to preserve crisp tile rendering) */}
       <div
         ref={containerRef}
         className={heightClassName || (compact ? 'h-[280px] w-full' : 'h-[430px] sm:h-[470px] w-full')}
       />
 
-      {/* Loading Spinner Overlay */}
-      {loading && (
-        <div className="absolute inset-0 z-[450] bg-white/55 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2.5">
-          <div className="h-7 w-7 border-2 border-[#D97706] border-t-transparent rounded-full animate-spin" />
-          <span className="rounded-full bg-white/95 px-3.5 py-1 text-xs font-semibold text-[#111827] shadow-sm border border-slate-200">
-            실제 지적 경계 조회 및 태양광 모듈 자동 배치 중...
-          </span>
-        </div>
-      )}
+      {/* 2-Second Fluid Glass Scan Overlay */}
+      <AnimatePresence>
+        {loading && (
+          <motion.div
+            key="parcel-scan-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="absolute inset-0 z-[450] bg-white/60 backdrop-blur-[3px] flex flex-col items-center justify-center gap-3 overflow-hidden"
+          >
+            {/* Subtle Sweeping Amber Scan Beam */}
+            <motion.div
+              aria-hidden="true"
+              initial={{ top: '-10%' }}
+              animate={{ top: '110%' }}
+              transition={{ duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
+              className="pointer-events-none absolute inset-x-0 h-16 bg-gradient-to-b from-transparent via-amber-400/20 to-transparent border-b border-[#D97706]/35"
+            />
+
+            <div className="relative z-10 flex flex-col items-center gap-2.5 px-4">
+              <div className="rounded-2xl bg-white/95 px-4 py-2.5 shadow-md border border-slate-200/90 flex items-center gap-2.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#D97706] animate-pulse shrink-0" />
+                <div className="min-w-[195px] text-center">
+                  <AnimatePresence mode="wait">
+                    <motion.span
+                      key={SCAN_MESSAGES[scanMsgIdx]}
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      transition={{ duration: 0.16 }}
+                      className="block text-xs font-semibold text-[#111827]"
+                    >
+                      {SCAN_MESSAGES[scanMsgIdx]}
+                    </motion.span>
+                  </AnimatePresence>
+                </div>
+              </div>
+
+              {/* Smooth Amber Pulse Progress Track */}
+              <div className="w-48 h-1 rounded-full bg-amber-100 overflow-hidden">
+                <motion.div
+                  initial={{ x: '-100%' }}
+                  animate={{ x: '200%' }}
+                  transition={{ duration: 1.1, repeat: Infinity, ease: 'easeInOut' }}
+                  className="h-full w-1/2 rounded-full bg-[#D97706]"
+                />
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Bottom Floating Land Usage Strip */}
       {packResult && (
@@ -246,16 +321,42 @@ export const JejuAerialMap: React.FC<JejuAerialMapProps> = ({
                     <span className="h-2.5 w-2.5 rounded-sm bg-blue-700" />
                     <span className="text-slate-600">패널 점유</span>
                     <span className="font-bold text-[#111827] tabular-nums">
-                      {activePacking.module_count}장 ({activePacking.dc_capacity_kw}kW ·{' '}
-                      {activePacking.occupied_area_pct}%)
+                      <AnimatedNumber
+                        value={activePacking.module_count}
+                        format={(n) => `${Math.round(n)}장`}
+                      />{' '}
+                      (
+                      <AnimatedNumber
+                        value={activePacking.dc_capacity_kw}
+                        format={(n) => `${n.toFixed(2).replace(/\.00$/, '')}kW`}
+                      />
+                      {' · '}
+                      <AnimatedNumber
+                        value={activePacking.occupied_area_pct}
+                        format={(n) => `${n.toFixed(1)}%`}
+                      />
+                      )
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />
                     <span className="text-slate-600">남는 유휴부지</span>
                     <span className="font-bold text-emerald-700 tabular-nums">
-                      {activePacking.idle_area_sqm.toLocaleString()}㎡ ({activePacking.idle_area_pct}% · 약{' '}
-                      {idlePyeong.toLocaleString()}평)
+                      <AnimatedNumber
+                        value={activePacking.idle_area_sqm}
+                        format={(n) => `${Math.round(n).toLocaleString()}㎡`}
+                      />{' '}
+                      (
+                      <AnimatedNumber
+                        value={activePacking.idle_area_pct}
+                        format={(n) => `${n.toFixed(1)}%`}
+                      />
+                      {' · 약 '}
+                      <AnimatedNumber
+                        value={idlePyeong}
+                        format={(n) => `${Math.round(n).toLocaleString()}평`}
+                      />
+                      )
                     </span>
                   </div>
                 </div>
@@ -265,13 +366,17 @@ export const JejuAerialMap: React.FC<JejuAerialMapProps> = ({
               </div>
 
               <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-emerald-100 flex">
-                <div
-                  className="h-full bg-blue-700 transition-all duration-500"
-                  style={{ width: `${activePacking.occupied_area_pct}%` }}
+                <motion.div
+                  initial={false}
+                  animate={{ width: `${activePacking.occupied_area_pct}%` }}
+                  transition={SPRING_SMOOTH}
+                  className="h-full bg-blue-700"
                 />
-                <div
-                  className="h-full bg-emerald-400/80 transition-all duration-500"
-                  style={{ width: `${activePacking.idle_area_pct}%` }}
+                <motion.div
+                  initial={false}
+                  animate={{ width: `${activePacking.idle_area_pct}%` }}
+                  transition={SPRING_SMOOTH}
+                  className="h-full bg-emerald-400/80"
                 />
               </div>
             </div>
@@ -286,7 +391,14 @@ export const JejuAerialMap: React.FC<JejuAerialMapProps> = ({
               <span>
                 실제 지적 경계 표시 중 · 경계 이격 {packResult.boundary_setback_m}m 반영 최대{' '}
                 <strong className="font-bold text-[#111827] tabular-nums">
-                  {packResult.packing_b ? `${packResult.packing_b.module_count}장` : '0장'}
+                  {packResult.packing_b ? (
+                    <AnimatedNumber
+                      value={packResult.packing_b.module_count}
+                      format={(n) => `${Math.round(n)}장`}
+                    />
+                  ) : (
+                    '0장'
+                  )}
                 </strong>{' '}
                 배치 가능
               </span>

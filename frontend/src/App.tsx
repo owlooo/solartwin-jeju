@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback, Suspense, lazy } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Header, ActivePage } from './components/Header';
 import { OnboardingWizard, WizardStep } from './components/OnboardingWizard';
 import { FeaturedParcelItem, ParcelPackResponse } from './types/api';
 import { fetchFeaturedParcels, packParcel } from './api/client';
+import { EASE_FLUID } from './lib/motion';
 
 const RiskReportView = lazy(() =>
   import('./components/views/RiskReportView').then((m) => ({ default: m.RiskReportView }))
@@ -149,63 +151,83 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#111827] font-sans">
-      <Header
-        activePage={activePage}
-        onNavigate={handleNavigate}
-        onResetWizard={handleResetWizard}
-      />
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#111827] font-sans">
+        <Header
+          activePage={activePage}
+          onNavigate={handleNavigate}
+          onResetWizard={handleResetWizard}
+        />
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-5 sm:px-6 py-8 sm:py-12">
-        {activePage === 'wizard' && (
-          <OnboardingWizard
-            step={wizardStep}
-            onStepChange={setWizardStep}
-            featuredParcels={featuredParcels}
-            selectedPnu={selectedPnu}
-            packResult={packResult}
-            packLoading={packLoading}
-            packError={packError}
-            onSelectParcel={handleSelectParcel}
-            selectedStrategyId={selectedStrategyId}
-            onSelectStrategyId={setSelectedStrategyId}
-            tiltDeg={tiltDeg}
-            onTiltDegChange={setTiltDeg}
-            azimuthDeg={azimuthDeg}
-            onAzimuthDegChange={setAzimuthDeg}
-            boundarySetbackM={boundarySetbackM}
-            onBoundarySetbackMChange={setBoundarySetbackM}
-            onRecalculatePacking={handleRecalculatePacking}
-            onNavigateReport={handleNavigate}
-          />
-        )}
-
-        {activePage !== 'wizard' && (
-          <Suspense
-            fallback={
-              <div className="py-20 text-center space-y-3">
-                <div className="h-7 w-7 border-2 border-[#D97706] border-t-transparent rounded-full animate-spin mx-auto" />
-                <p className="text-sm text-slate-500">상세 보고서를 불러오는 중입니다...</p>
-              </div>
-            }
-          >
-            {activePage === 'risk_report' && (
-              <RiskReportView onBack={() => handleNavigate('wizard')} />
+        <main className="flex-1 max-w-5xl w-full mx-auto px-5 sm:px-6 py-8 sm:py-12">
+          <AnimatePresence mode="wait">
+            {activePage === 'wizard' && (
+              <motion.div
+                key="page-wizard"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18, ease: EASE_FLUID }}
+              >
+                <OnboardingWizard
+                  step={wizardStep}
+                  onStepChange={setWizardStep}
+                  featuredParcels={featuredParcels}
+                  selectedPnu={selectedPnu}
+                  packResult={packResult}
+                  packLoading={packLoading}
+                  packError={packError}
+                  onSelectParcel={handleSelectParcel}
+                  selectedStrategyId={selectedStrategyId}
+                  onSelectStrategyId={setSelectedStrategyId}
+                  tiltDeg={tiltDeg}
+                  onTiltDegChange={setTiltDeg}
+                  azimuthDeg={azimuthDeg}
+                  onAzimuthDegChange={setAzimuthDeg}
+                  boundarySetbackM={boundarySetbackM}
+                  onBoundarySetbackMChange={setBoundarySetbackM}
+                  onRecalculatePacking={handleRecalculatePacking}
+                  onNavigateReport={handleNavigate}
+                />
+              </motion.div>
             )}
-            {activePage === 'validation_report' && (
-              <ValidationReportView onBack={() => handleNavigate('wizard')} />
-            )}
-          </Suspense>
-        )}
-      </main>
 
-      <footer className="border-t border-slate-200/80 bg-white py-6 text-xs text-slate-400">
-        <div className="max-w-5xl mx-auto px-5 sm:px-6 flex flex-wrap items-center justify-between gap-3">
-          <span>SolarTwin JEJU · 제주 연속지적도 기반 태양광 투자 의사결정 시뮬레이터</span>
-          <span>BigQuery GIS 887,823필지 · Shapely 비정형 패킹 · PVDAQ 2107 실측 검증</span>
-        </div>
-      </footer>
-    </div>
+            {activePage !== 'wizard' && (
+              <motion.div
+                key={`page-${activePage}`}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18, ease: EASE_FLUID }}
+              >
+                <Suspense
+                  fallback={
+                    <div className="py-20 text-center space-y-3">
+                      <div className="h-7 w-7 border-2 border-[#D97706] border-t-transparent rounded-full animate-spin mx-auto" />
+                      <p className="text-sm text-slate-500">상세 보고서를 불러오는 중입니다...</p>
+                    </div>
+                  }
+                >
+                  {activePage === 'risk_report' && (
+                    <RiskReportView onBack={() => handleNavigate('wizard')} />
+                  )}
+                  {activePage === 'validation_report' && (
+                    <ValidationReportView onBack={() => handleNavigate('wizard')} />
+                  )}
+                </Suspense>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </main>
+
+        <footer className="border-t border-slate-200/80 bg-white py-6 text-xs text-slate-400">
+          <div className="max-w-5xl mx-auto px-5 sm:px-6 flex flex-wrap items-center justify-between gap-3">
+            <span>SolarTwin JEJU · 제주 연속지적도 기반 태양광 투자 의사결정 시뮬레이터</span>
+            <span>BigQuery GIS 887,823필지 · Shapely 비정형 패킹 · PVDAQ 2107 실측 검증</span>
+          </div>
+        </footer>
+      </div>
+    </MotionConfig>
   );
 };
 
