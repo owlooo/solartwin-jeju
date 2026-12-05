@@ -35,7 +35,7 @@ EVAL_MANIFEST_PATH = MANIFESTS_DIR / "pvdaq_2107_eval.json"
 PRESETS_JSON_PATH = PRESETS_DIR / "jeju_presets.json"
 
 # BigQuery Settings
-GCP_PROJECT = os.environ.get("GCP_PROJECT", "iceu-548")
+GCP_PROJECT = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GCP_PROJECT", "iceu-548")
 BQ_DATASET = os.environ.get("BQ_DATASET", "solartwin_jeju_agy")
 BQ_TABLE = f"{GCP_PROJECT}.{BQ_DATASET}.pvdaq_2107_clean"
 

@@ -335,7 +335,7 @@ def get_monitor_replay(
 
     return MonitorReplayResponse(
         site_id=2107,
-        site_name="Arbuckle, California (893 kW DC)",
+        site_name="미국 캘리포니아 Arbuckle (PVDAQ 2107 · 893kW 고정형)",
         period_start=timeseries_items[0].timestamp_utc if timeseries_items else target_date,
         period_end=timeseries_items[-1].timestamp_utc if timeseries_items else target_date,
         total_points=len(timeseries_items),

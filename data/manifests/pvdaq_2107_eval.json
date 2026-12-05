@@ -1,7 +1,7 @@
 {
   "evaluation_title": "PVDAQ 2107 4-Model Comparative & Version Evaluation",
   "site_id": 2107,
-  "site_name": "Arbuckle, California (893 kW DC)",
+  "site_name": "미국 캘리포니아 Arbuckle (PVDAQ 2107 · 893kW 고정형)",
   "target_variable": "target_ac_power_kw",
   "target_unit": "kW",
   "test_set": {

@@ -109,17 +109,23 @@ export interface MLCompareResponse {
   models: Record<string, any>;
   comparison_table: ModelComparisonRow[];
   cumulative_learning_delta: {
-    mae_delta_kw: number;
-    rmse_delta_kw: number;
-    rmse_improvement_pct: number;
-    note: string;
+    from_version?: string;
+    to_version?: string;
+    mae_diff_kw?: number;
+    rmse_diff_kw?: number;
+    improved?: boolean;
+    mae_delta_kw?: number;
+    rmse_delta_kw?: number;
+    rmse_improvement_pct?: number;
+    note?: string;
   };
   best_model: {
     key: string;
     name: string;
     mae_kw: number;
     rmse_kw: number;
-    selection_reason: string;
+    selection_criteria?: string;
+    selection_reason?: string;
   };
   evaluated_at: string;
 }

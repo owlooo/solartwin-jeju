@@ -228,7 +228,7 @@ export const DiagnosisView: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2">
           <span className="px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-coral-50 text-coral-700 border border-coral-200">
-            [미국 실측 검증 · PVDAQ 2107]
+            [미국 실측 검증 · 캘리포니아 Arbuckle PVDAQ 2107 · 893kW 고정형]
           </span>
           <span className="px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-blue-50 text-blue-700 border border-blue-200">
             [BigQuery 실측 쿼리 연동]
@@ -252,8 +252,8 @@ export const DiagnosisView: React.FC = () => {
             <option value="2025-08-16">2025-08-16 (인버터 트립 장애 발생일 · 17개 이상 구간)</option>
             <option value="2024-10-18">2024-10-18 (가을철 실측 정상/변동 구간)</option>
           </select>
-          <span className="text-[11px] font-mono text-slate-500">
-            {replayData?.site_name}
+          <span className="text-[11px] font-mono text-slate-500 font-medium">
+            {replayData?.site_name || "미국 캘리포니아 Arbuckle (PVDAQ 2107 · 893kW 고정형)"}
           </span>
         </div>
 

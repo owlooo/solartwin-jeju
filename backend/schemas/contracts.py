@@ -121,7 +121,7 @@ class AnomalyWindowItem(BaseModel):
 
 class MonitorReplayResponse(BaseModel):
     site_id: int = 2107
-    site_name: str = "Arbuckle, California (893 kW DC)"
+    site_name: str = "미국 캘리포니아 Arbuckle (PVDAQ 2107 · 893kW 고정형)"
     period_start: str
     period_end: str
     total_points: int
