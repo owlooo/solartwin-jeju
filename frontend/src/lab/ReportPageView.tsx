@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Accordion } from '../components/common/Accordion';
+import { AgentBeamTracker, StageStatus } from '../components/common/AgentBeamTracker';
 import { CitationPopover } from '../components/common/CitationPopover';
 import { CitationEntry, SSEAgentEvent } from '../types/api';
 import { sqmToPyeong } from '../data/jejuConfig';
@@ -54,7 +55,6 @@ const CHECK_NAME_KO: Record<string, string> = {
 };
 
 type ReportTab = 'all' | 'design' | 'business' | 'policy' | 'validation';
-type StageStatus = 'idle' | 'running' | 'done';
 
 function unwrapToolResult(raw: any): Record<string, any> | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -73,8 +73,15 @@ function formatKrwCompact(krw: number): string {
   return `${sign}${man.toLocaleString()}만원`;
 }
 
-function sanitizeReadableText(raw: string): string {
+function normalizeCitationSyntax(raw: string): string {
   return raw
+    .replace(/\[{1,2}[^\]\n]*?\bcite:([a-zA-Z0-9_-]+)[^\]\n]*?\]{1,2}/g, '[[cite:$1]]')
+    .replace(/(\[\[cite:[a-zA-Z0-9_-]+\]\])\]+/g, '$1')
+    .replace(/\[\s*\d+(?:\.\d+)+(?:\s*,\s*\d+(?:\.\d+)+)*\s*\]/g, '');
+}
+
+function sanitizeReadableText(raw: string): string {
+  return normalizeCitationSyntax(raw)
     .replace(/\$\$/g, '')
     .replace(/\\text\{([^}]*)\}/g, '$1')
     .replace(/\\mathbf\{([^}]*)\}/g, '$1')
@@ -85,7 +92,7 @@ function sanitizeReadableText(raw: string): string {
 }
 
 function stripInlineCitationsForCopy(raw: string, citationOrderMap: Record<string, number>): string {
-  return raw.replace(/\[\[cite:([a-zA-Z0-9_-]+)\]\]/g, (_m, cid) => {
+  return normalizeCitationSyntax(raw).replace(/\[\[cite:([a-zA-Z0-9_-]+)\]\]/g, (_m, cid) => {
     const num = citationOrderMap[cid];
     return num ? `[${num}]` : '';
   });
@@ -241,7 +248,7 @@ function renderFormattedMarkdown(
     }
 
     if (/^#{2,4}\s+/.test(line)) {
-      const title = line.replace(/^#{2,4}\s+/, '').replace(/^\[|\]$/g, '');
+      const title = line.replace(/^#{2,4}\s+/, '').replace(/\[([^\]]+)\]/g, '$1');
       blocks.push(
         <h4
           key={`h-${i}`}
@@ -349,28 +356,28 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
         const step = ev.payload?.step;
         if (step === 'initializing' || step === 'running_agents') {
           designStarted = true;
-          currentActivity = '설계 에이전트가 제주 권역 일사·지형 음영을 계산하고 있어요…';
+          currentActivity = '제주 일사량과 지형 음영을 계산하고 있어요…';
         } else if (step === 'validating') {
           validatorStarted = true;
-          currentActivity = '감사 노드가 수치 일치성·2027 시효·출처 무결성을 검증하고 있어요…';
+          currentActivity = '수치 정확성과 출처 유효성을 최종 점검하고 있어요…';
         } else if (step === 'fallback_execution') {
-          currentActivity = '결정론적 계산 엔진과 정책 RAG·시효 검증을 실행하고 있어요…';
+          currentActivity = '발전량·수익성·최신 법령 기준을 점검하고 있어요…';
         }
       }
 
       if (ev.event_type === 'tool_call') {
         if (ev.agent === 'design_agent' || toolName.includes('design')) {
           designStarted = true;
-          currentActivity = '설계 에이전트가 pvlib 발전량·지형 음영을 시뮬레이션하고 있어요…';
+          currentActivity = '일사량과 지형 음영 기반 발전량을 계산하고 있어요…';
         } else if (ev.agent === 'business_agent' || toolName.includes('financial')) {
           businessStarted = true;
-          currentActivity = '재무 에이전트가 0/5/10% 출력제어별 수익성을 분석하고 있어요…';
+          currentActivity = '출력제어별 20년 수익성을 분석하고 있어요…';
         } else if (ev.agent === 'policy_rag_agent' || toolName.includes('policy')) {
           policyStarted = true;
-          currentActivity = '정책 RAG 에이전트가 2027 개정 출력제어·계약시장·인허가 규정을 찾고 있어요…';
+          currentActivity = '지목과 용량에 맞는 2027 개정 인허가 규정을 찾고 있어요…';
         } else if (ev.agent === 'regulatory_verifier_agent') {
           regulatoryStarted = true;
-          currentActivity = '현행성 검증 에이전트가 최신 법령·전력거래 기준을 교차검증하고 있어요…';
+          currentActivity = '최신 법령과 전력거래 기준을 확인하고 있어요…';
         }
       }
 
@@ -382,7 +389,7 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
           if (agentRunning && !businessStarted && !policyStarted) {
             businessStarted = true;
             policyStarted = true;
-            currentActivity = '재무 에이전트와 정책 RAG 에이전트가 병렬로 검토 중이에요…';
+            currentActivity = '수익성 분석과 제주 인허가 규정을 함께 검토하고 있어요…';
           }
         } else if (ev.agent === 'business_agent' || toolName.includes('financial')) {
           businessStarted = true;
@@ -513,18 +520,19 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
       }
     }
 
-    const combinedText =
+    const combinedText = normalizeCitationSyntax(
       agentSummary ||
-      [
-        ...designTexts,
-        ...businessTexts,
-        ...policyTexts,
-        ...regulatoryTexts,
-        ...otherTexts,
-        ...finalMessages,
-      ]
-        .filter(Boolean)
-        .join('\n\n');
+        [
+          ...designTexts,
+          ...businessTexts,
+          ...policyTexts,
+          ...regulatoryTexts,
+          ...otherTexts,
+          ...finalMessages,
+        ]
+          .filter(Boolean)
+          .join('\n\n')
+    );
 
     // Build deterministic citation numbering in order of appearance + grounded web sources
     const citationOrderMap: Record<string, number> = {};
@@ -547,6 +555,30 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
       if (cid.startsWith('web_grounding_')) {
         registerCite(cid);
       }
+    }
+
+    const groundedDomains: string[] = [];
+    const seenDomains = new Set<string>();
+    const webSources = Array.isArray(regulatoryVerification?.grounded_sources)
+      ? regulatoryVerification.grounded_sources
+      : [];
+    for (const src of webSources) {
+      const label = String(src?.source_org || src?.title || '').trim();
+      if (label && !seenDomains.has(label)) {
+        seenDomains.add(label);
+        groundedDomains.push(label);
+      } else if (src?.official_url) {
+        try {
+          const host = new URL(src.official_url).hostname.replace(/^www\./, '');
+          if (host && !seenDomains.has(host)) {
+            seenDomains.add(host);
+            groundedDomains.push(host);
+          }
+        } catch {
+          // ignore invalid url
+        }
+      }
+      if (groundedDomains.length >= 5) break;
     }
 
     const transitionWarnings: Array<Record<string, any>> = Array.isArray(
@@ -573,6 +605,7 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
       citationsMap,
       citationOrderMap,
       orderedCitations,
+      groundedDomains,
       transitionWarnings,
       combinedText,
       currentActivity,
@@ -631,63 +664,23 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
   ].filter((s) => s === 'done').length;
   const progressPct = Math.round((doneStageCount / 5) * 100);
 
-  const liveTrackerStages: Array<{
-    key: string;
-    title: string;
-    desc: string;
-    status: StageStatus;
-    badge?: string;
-  }> = [
-    {
-      key: 'design',
-      title: '1. 물리 · 발전 시뮬레이션',
-      desc: 'pvlib 권역 기상, 지형 음영(Horizon) 및 14% 시스템 손실 반영 발전량 계산',
-      status: parsed.statuses.design,
-      badge: parsed.designResult
-        ? `${Number(parsed.designResult.annual_generation_kwh || 0).toLocaleString()} kWh · 이용률 ${parsed.designResult.capacity_factor_pct || '-'}`
-        : undefined,
-    },
-    {
-      key: 'business',
-      title: '2. 재무 · 출력제어 분석 (병렬)',
-      desc: '구간별 REC 가중치 및 0% · 5% · 10% 출력제어 현금흐름 검토',
-      status: parsed.statuses.business,
-      badge:
-        parsed.businessResult && sc5
-          ? `REC ${parsed.businessResult.rec_weight ?? '-'} · 회수 약 ${sc5.payback_years}년`
-          : undefined,
-    },
-    {
-      key: 'policy',
-      title: '3. 제주 정책 · 인허가 RAG (병렬)',
-      desc: '지목·설비용량별 2027 출력제어·계약시장·인허가 규정 검색',
-      status: parsed.statuses.policy,
-      badge:
-        parsed.matchedDocs.length > 0
-          ? `규정 문서 ${parsed.matchedDocs.length}건 확보`
-          : undefined,
-    },
-    {
-      key: 'regulatory',
-      title: '4. 현행 법령 · 전력거래 교차검증',
-      desc: '2027.01 시행 20kW 원격제어 확대 및 RPS 계약시장 전환 여부 실시간 검증',
-      status: parsed.statuses.regulatory,
-      badge: parsed.regulatoryVerification
-        ? parsed.regulatoryVerification.live_grounded
-          ? `실시간 웹 출처 ${parsed.regulatoryVerification.grounded_source_count}건 확인`
-          : `전환기 경고 ${parsed.transitionWarnings.length}건 확인`
-        : undefined,
-    },
-    {
-      key: 'validation',
-      title: '5. 수치 무결성 · 출처 감사',
-      desc: '결정론적 계산 일치성, 본문 수치 대조, 2027 시효 및 인용 키 자동 검증',
-      status: parsed.statuses.validation,
-      badge: parsed.validationData
-        ? `${parsed.validationData.passed_checks}/${parsed.validationData.total_checks} 검증 통과`
-        : undefined,
-    },
-  ];
+  const trackerBadges = {
+    design: parsed.designResult
+      ? `${Number(parsed.designResult.annual_generation_kwh || 0).toLocaleString()} kWh`
+      : undefined,
+    business:
+      parsed.businessResult && sc5 ? `회수 약 ${sc5.payback_years}년` : undefined,
+    policy:
+      parsed.matchedDocs.length > 0 ? `규정 ${parsed.matchedDocs.length}건` : undefined,
+    regulatory: parsed.regulatoryVerification
+      ? parsed.regulatoryVerification.live_grounded
+        ? `출처 ${parsed.regulatoryVerification.grounded_source_count}건`
+        : `경고 ${parsed.transitionWarnings.length}건`
+      : undefined,
+    validation: parsed.validationData
+      ? `${parsed.validationData.passed_checks}/${parsed.validationData.total_checks} 통과`
+      : undefined,
+  };
 
   const reportTabs: Array<{ id: ReportTab; label: string }> = [
     { id: 'all', label: '전체 보기' },
@@ -711,10 +704,10 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
   return (
     <div className="space-y-6">
       {/* ================================================================= */}
-      {/* PHASE 1: CLEAN REAL-TIME PROGRESS TRACKER (WHILE AGENT RUNS)       */}
+      {/* PHASE 1: ANIMATED BEAM DAG + CHAIN OF THOUGHT PROGRESS TRACKER    */}
       {/* ================================================================= */}
       {agentRunning && (
-        <div className="max-w-xl mx-auto py-8 space-y-6">
+        <div className="max-w-3xl mx-auto py-6 space-y-5">
           <div className="flex items-center justify-start">
             <button
               type="button"
@@ -726,85 +719,26 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
             </button>
           </div>
 
-          <div className="space-y-2 text-center pt-2">
-            <div className="inline-flex items-center gap-2 rounded-full bg-amber-50 border border-amber-200/80 px-3 py-1 text-[11px] font-semibold text-amber-900">
-              <span className="h-2 w-2 rounded-full bg-[#D97706] animate-ping" />
-              <span>실시간 멀티에이전트 검토 중 ({progressPct}%)</span>
-            </div>
+          <div className="space-y-1.5 text-center">
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#111827]">
               {siteName} 투자 검토 리포트를 작성하고 있어요
             </h1>
-            <p className="text-xs text-slate-500">{parsed.currentActivity}</p>
+            <p className="text-xs text-slate-500">
+              발전량·수익성·인허가·최신 법령 검토가 차례와 분기에 맞춰 실시간으로 진행됩니다.
+            </p>
           </div>
 
-          <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-            <motion.div
-              initial={{ width: '8%' }}
-              animate={{ width: `${Math.max(10, progressPct)}%` }}
-              transition={SPRING_SMOOTH}
-              className="h-full rounded-full bg-[#111827]"
-            />
-          </div>
+          <AgentBeamTracker
+            siteName={siteName}
+            strategyTitle={strategyTitle}
+            progressPct={progressPct}
+            statuses={parsed.statuses}
+            badges={trackerBadges}
+            groundedDomains={parsed.groundedDomains}
+            currentActivity={parsed.currentActivity}
+          />
 
-          <div className="space-y-2.5">
-            {liveTrackerStages.map((stage) => (
-              <div
-                key={stage.key}
-                className={`rounded-2xl border px-4 py-3.5 transition-colors flex items-start justify-between gap-3 ${
-                  stage.status === 'done'
-                    ? 'bg-emerald-50/40 border-emerald-200/80'
-                    : stage.status === 'running'
-                    ? 'bg-amber-50/50 border-amber-200/90'
-                    : 'bg-[#FAFAFA] border-slate-200/70'
-                }`}
-              >
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="mt-0.5 shrink-0">
-                    {stage.status === 'done' ? (
-                      <CheckCircle2 className="h-4.5 w-4.5 text-emerald-600" />
-                    ) : stage.status === 'running' ? (
-                      <span className="flex h-4.5 w-4.5 items-center justify-center">
-                        <span className="h-2.5 w-2.5 rounded-full bg-[#D97706] animate-pulse" />
-                      </span>
-                    ) : (
-                      <span className="flex h-4.5 w-4.5 items-center justify-center">
-                        <span className="h-2 w-2 rounded-full bg-slate-300" />
-                      </span>
-                    )}
-                  </div>
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="text-[13px] font-bold text-[#111827]">{stage.title}</div>
-                    <div className="text-[11px] text-slate-500 leading-snug">{stage.desc}</div>
-                    {stage.badge && (
-                      <div className="pt-1">
-                        <span className="inline-flex items-center rounded-md bg-white border border-emerald-200 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 tabular-nums">
-                          {stage.badge}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <span
-                  className={`text-[11px] font-semibold shrink-0 ${
-                    stage.status === 'done'
-                      ? 'text-emerald-700'
-                      : stage.status === 'running'
-                      ? 'text-[#D97706]'
-                      : 'text-slate-400'
-                  }`}
-                >
-                  {stage.status === 'done'
-                    ? '완료'
-                    : stage.status === 'running'
-                    ? '실행 중…'
-                    : '대기'}
-                </span>
-              </div>
-            ))}
-          </div>
-
-          <div className="pt-2 text-center">
+          <div className="pt-1 text-center">
             <button
               type="button"
               onClick={onStop}

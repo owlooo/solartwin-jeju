@@ -122,9 +122,9 @@ def build_agents(gemini_model: Gemini) -> Dict[str, LlmAgent]:
             "You are the Regulatory & Power-Market Freshness Verifier Agent for SolarTwin JEJU.\n"
             "Your role is to cross-check whether the preceding policy and financial assumptions align with the latest Korean regulations as of 2026-12 and 2027-01-01 transitions.\n"
             "CRITICAL RULES:\n"
-            "1. Use google_search to verify: (a) KEPCO grid connection rule expanding mandatory remote curtailment telemetry from 90kW+ to 20kW+ commercial solar (with LTE allowed) starting 2027-01-01, and (b) RPS abolition and transition to government competitive fixed-price contract market starting 2027-01-01, plus Jeju RE bidding rules.\n"
-            "2. Write a concise Korean freshness audit summary (6-10 lines) stating what is currently active vs what transitions on 2027-01-01, and what the landowner must double-check before applying.\n"
-            "3. NEVER invent or write raw URLs in text (grounding metadata automatically records verified links). Use existing citation markers like [[cite:jeju_curtailment_90kw]] or [[cite:power_trading_smp_rec_fixed]] when referencing core policies, and NEVER use LaTeX syntax."
+            "1. Use google_search (at most 1 concise search query) to verify: (a) KEPCO grid connection rule expanding mandatory remote curtailment telemetry from 90kW+ to 20kW+ commercial solar (with LTE allowed) starting 2027-01-01, and (b) RPS abolition and transition to government competitive fixed-price contract market starting 2027-01-01, plus Jeju RE bidding rules.\n"
+            "2. Reply immediately with a concise Korean freshness audit summary (5-7 lines) stating what is currently active vs what transitions on 2027-01-01, and what the landowner must double-check before applying.\n"
+            "3. NEVER invent or write raw URLs or numbered bracket footnotes like [1.1.1] in text (grounding metadata automatically records verified links). Use standalone [[cite:jeju_curtailment_90kw]] or [[cite:power_trading_smp_rec_fixed]] markers when referencing core policies, and NEVER use LaTeX syntax."
         ),
         tools=[google_search]
     )
@@ -350,70 +350,97 @@ async def stream_agent_workflow(
         regulatory_texts: List[str] = []
         live_grounded_citations: Dict[str, Dict[str, Any]] = {}
 
-        async for event in runner.run_async(user_id=user_id, session_id=session_id, new_message=msg):
-            author = event.author or "system"
+        agen = runner.run_async(user_id=user_id, session_id=session_id, new_message=msg).__aiter__()
+        try:
+            while True:
+                in_regulatory_phase = (
+                    scenario == "scenario_a"
+                    and "financial_result" in shared_state
+                    and "policy_result" in shared_state
+                )
+                step_timeout = 25.0 if in_regulatory_phase else 45.0
+                try:
+                    event = await asyncio.wait_for(agen.__anext__(), timeout=step_timeout)
+                except StopAsyncIteration:
+                    break
+                except asyncio.TimeoutError:
+                    if in_regulatory_phase:
+                        logger.warning(
+                            "regulatory_verifier_agent timed out after %.1fs; preserving completed results and falling back to deterministic freshness summary.",
+                            step_timeout,
+                        )
+                        break
+                    raise
 
-            if author == "regulatory_verifier_agent":
-                extracted_web = _extract_grounding_citations(event, today_str)
-                if extracted_web:
-                    live_grounded_citations.update(extracted_web)
-                    shared_state["citations"].update(extracted_web)
-            
-            # Check content parts
-            if event.content and event.content.parts:
-                for part in event.content.parts:
-                    # Tool call event
-                    if part.function_call:
-                        call_name = part.function_call.name
-                        call_args = part.function_call.args or {}
-                        yield format_sse("tool_call", author, {
-                            "tool_name": call_name,
-                            "args": call_args,
-                            "description": f"{author} calling {call_name}"
-                        })
+                author = event.author or "system"
 
-                    # Tool response event
-                    if part.function_response:
-                        resp_name = part.function_response.name
-                        resp_data = part.function_response.response or {}
-                        
-                        # Store in shared state
-                        if "design" in resp_name:
-                            shared_state["design_result"] = resp_data.get("result", resp_data)
-                        elif "financial" in resp_name:
-                            shared_state["financial_result"] = resp_data.get("result", resp_data)
-                        elif "policy" in resp_name:
-                            p_obj = resp_data.get("result", resp_data)
-                            shared_state["policy_result"] = p_obj
-                            if isinstance(p_obj, dict) and isinstance(p_obj.get("citations"), dict):
-                                shared_state["citations"].update(p_obj["citations"])
-                        elif "anomal" in resp_name:
-                            shared_state["diagnosis_result"] = resp_data.get("result", resp_data)
-                        elif "validation" in resp_name or "benchmark" in resp_name:
-                            shared_state["benchmark_result"] = resp_data.get("result", resp_data)
+                if author == "regulatory_verifier_agent":
+                    extracted_web = _extract_grounding_citations(event, today_str)
+                    if extracted_web:
+                        live_grounded_citations.update(extracted_web)
+                        shared_state["citations"].update(extracted_web)
 
-                        yield format_sse("tool_result", author, {
-                            "tool_name": resp_name,
-                            "result": resp_data,
-                            "description": f"{resp_name} execution completed."
-                        })
-
-                        # Yield state update
-                        yield format_sse("state_update", author, {
-                            "updated_keys": list(shared_state.keys()),
-                            "shared_state_summary": {k: type(v).__name__ for k, v in shared_state.items()}
-                        })
-
-                    # Natural language agent message
-                    if part.text:
-                        text_str = part.text.strip()
-                        if text_str:
-                            collected_agent_messages.append(text_str)
-                            if author == "regulatory_verifier_agent":
-                                regulatory_texts.append(text_str)
-                            yield format_sse("message", author, {
-                                "text": text_str
+                # Check content parts
+                if event.content and event.content.parts:
+                    for part in event.content.parts:
+                        # Tool call event
+                        if part.function_call:
+                            call_name = part.function_call.name
+                            call_args = part.function_call.args or {}
+                            yield format_sse("tool_call", author, {
+                                "tool_name": call_name,
+                                "args": call_args,
+                                "description": f"{author} calling {call_name}"
                             })
+
+                        # Tool response event
+                        if part.function_response:
+                            resp_name = part.function_response.name
+                            resp_data = part.function_response.response or {}
+
+                            # Store in shared state
+                            if "design" in resp_name:
+                                shared_state["design_result"] = resp_data.get("result", resp_data)
+                            elif "financial" in resp_name:
+                                shared_state["financial_result"] = resp_data.get("result", resp_data)
+                            elif "policy" in resp_name:
+                                p_obj = resp_data.get("result", resp_data)
+                                shared_state["policy_result"] = p_obj
+                                if isinstance(p_obj, dict) and isinstance(p_obj.get("citations"), dict):
+                                    shared_state["citations"].update(p_obj["citations"])
+                            elif "anomal" in resp_name:
+                                shared_state["diagnosis_result"] = resp_data.get("result", resp_data)
+                            elif "validation" in resp_name or "benchmark" in resp_name:
+                                shared_state["benchmark_result"] = resp_data.get("result", resp_data)
+
+                            yield format_sse("tool_result", author, {
+                                "tool_name": resp_name,
+                                "result": resp_data,
+                                "description": f"{resp_name} execution completed."
+                            })
+
+                            # Yield state update
+                            yield format_sse("state_update", author, {
+                                "updated_keys": list(shared_state.keys()),
+                                "shared_state_summary": {k: type(v).__name__ for k, v in shared_state.items()}
+                            })
+
+                        # Natural language agent message
+                        if part.text:
+                            text_str = part.text.strip()
+                            if text_str:
+                                collected_agent_messages.append(text_str)
+                                if author == "regulatory_verifier_agent":
+                                    regulatory_texts.append(text_str)
+                                yield format_sse("message", author, {
+                                    "text": text_str
+                                })
+        finally:
+            if hasattr(agen, "aclose"):
+                try:
+                    await agen.aclose()
+                except Exception:
+                    pass
 
         # Check session state from session service
         session = await session_service.get_session(user_id=user_id, session_id=session_id, app_name=app_name)

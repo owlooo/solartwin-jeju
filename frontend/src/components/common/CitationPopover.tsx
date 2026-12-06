@@ -15,8 +15,21 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
+  const [align, setAlign] = useState<'center' | 'left' | 'right'>('center');
   const wrapperRef = useRef<HTMLSpanElement | null>(null);
   const hoverCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const updateAlignment = () => {
+    const rect = wrapperRef.current?.getBoundingClientRect();
+    if (!rect || typeof window === 'undefined') return;
+    if (rect.left < 180) {
+      setAlign('left');
+    } else if (window.innerWidth - rect.right < 180) {
+      setAlign('right');
+    } else {
+      setAlign('center');
+    }
+  };
 
   useEffect(() => {
     const onDocMouseDown = (e: MouseEvent) => {
@@ -45,6 +58,7 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
       clearTimeout(hoverCloseTimer.current);
       hoverCloseTimer.current = null;
     }
+    updateAlignment();
     setOpen(true);
   };
 
@@ -61,6 +75,7 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
       setPinned(false);
       setOpen(false);
     } else {
+      updateAlignment();
       setPinned(true);
       setOpen(true);
     }
@@ -131,7 +146,13 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
           role="dialog"
           aria-label="출처 정보"
           onClick={(e) => e.stopPropagation()}
-          className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-[1200] w-72 sm:w-80 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl text-left font-sans font-normal normal-case tracking-normal print:hidden"
+          className={`absolute bottom-full mb-2 z-[1200] w-72 sm:w-80 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl text-left font-sans font-normal normal-case tracking-normal print:hidden ${
+            align === 'left'
+              ? 'left-0'
+              : align === 'right'
+              ? 'right-0'
+              : 'left-1/2 -translate-x-1/2'
+          }`}
         >
           <div className="flex items-center justify-between gap-2 mb-2">
             <span
