@@ -277,6 +277,15 @@ export interface ParcelStrategyPacking {
   module_watt: number;
   dc_capacity_kw: number;
   inverter_ac_kw: number;
+  inverter_unit_kw?: number;
+  inverter_count?: number;
+  inverter_spec_label?: string;
+  array_layout_type?: string;
+  array_layout_label?: string;
+  string_series_count?: number;
+  string_parallel_count?: number;
+  string_spec_label?: string;
+  trimmed_orphan_modules?: number;
   occupied_area_sqm: number;
   occupied_area_pct: number;
   idle_area_sqm: number;
@@ -296,7 +305,7 @@ export interface ParcelPackResponse {
   nearest_weather: NearestWeatherInfo;
   feasible: boolean;
   infeasible_reason: string | null;
-  is_under_90kw_parcel: boolean;
+  is_under_100kw_parcel: boolean;
   boundary_setback_m: number;
   tilt_deg: number;
   azimuth_deg: number;

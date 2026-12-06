@@ -31,6 +31,45 @@ const MODEL_TYPE_LABELS: Record<string, string> = {
   hybrid_cumulative: '하이브리드 누적학습',
 };
 
+const CHART_SHORT_LABELS: Record<string, string> = {
+  pvlib_only: 'M1 물리 단독',
+  pvlib_scaled: 'M2 보정 물리',
+  xgboost_standalone: 'M3 XGBoost',
+  hybrid_v1: 'M4 하이브리드 v1',
+  hybrid_v2: 'M5 하이브리드 v2',
+};
+
+const TRAINING_PERIOD_LABELS: Record<string, string> = {
+  'None (Deterministic)': '학습 없음 (결정론적)',
+  '2024 (Train v1)': '2024년 (초기 학습 v1)',
+  '2024 ~ 2025-06 (Train v2)': '2024.01 ~ 2025.06 (누적 v2)',
+};
+
+function formatPeriodRange(period?: string): string {
+  if (!period) return '';
+  const match = period.match(/(\d{4}-\d{2}-\d{2})[^~]*~\s*(\d{4}-\d{2}-\d{2})/);
+  if (!match) return period;
+  return `${match[1].replace(/-/g, '.')} ~ ${match[2].replace(/-/g, '.')} (UTC)`;
+}
+
+function formatEvaluatedAt(iso?: string): string {
+  if (!iso) return '';
+  const match = iso.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/);
+  if (!match) return iso;
+  return `${match[1]}.${match[2]}.${match[3]} ${match[4]} UTC`;
+}
+
+function formatSelectionReason(reason: string): string {
+  if (reason === 'Lowest RMSE on identical unseen test set') {
+    return '동일 미학습 테스트 구간 최저 RMSE 기준';
+  }
+  return reason;
+}
+
+function formatSplitDate(iso: string): string {
+  return iso.slice(0, 10).replace(/-/g, '.');
+}
+
 export const ValidationReportView: React.FC<ValidationReportViewProps> = ({ onBack }) => {
   const [valData, setValData] = useState<MLCompareResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -72,7 +111,7 @@ export const ValidationReportView: React.FC<ValidationReportViewProps> = ({ onBa
           onClick={onBack}
           className="rounded-xl bg-[#111827] text-white px-4 py-2 text-xs font-semibold"
         >
-          투자 결과로 돌아가기
+          이전 화면으로 돌아가기
         </button>
       </div>
     );
@@ -81,8 +120,10 @@ export const ValidationReportView: React.FC<ValidationReportViewProps> = ({ onBa
   // Strictly dynamic metrics derived from GET /api/models/validation
   const pvlibMae = valData.models?.pvlib_only?.metrics?.mae_kw;
   const pvlibRmse = valData.models?.pvlib_only?.metrics?.rmse_kw;
+  const pvlibNrmse = valData.models?.pvlib_only?.metrics?.nrmse_pct;
   const bestMae = valData.best_model.mae_kw;
   const bestRmse = valData.best_model.rmse_kw;
+  const bestNrmse = valData.models?.[valData.best_model.key]?.metrics?.nrmse_pct;
   const maeReductionPct =
     pvlibMae && pvlibMae > 0 ? (((pvlibMae - bestMae) / pvlibMae) * 100).toFixed(1) : null;
   const rmseReductionPct =
@@ -90,6 +131,11 @@ export const ValidationReportView: React.FC<ValidationReportViewProps> = ({ onBa
 
   const v1Rmse = valData.models?.hybrid_v1?.metrics?.rmse_kw;
   const v2Rmse = valData.models?.hybrid_v2?.metrics?.rmse_kw;
+  const v1Nrmse = valData.models?.hybrid_v1?.metrics?.nrmse_pct;
+  const v2Nrmse = valData.models?.hybrid_v2?.metrics?.nrmse_pct;
+  const v1MeanPred = valData.models?.hybrid_v1?.metrics?.mean_predicted_kw;
+  const v2MeanPred = valData.models?.hybrid_v2?.metrics?.mean_predicted_kw;
+  const meanActual = valData.models?.hybrid_v2?.metrics?.mean_actual_kw;
   const rmseDiff =
     typeof valData.cumulative_learning_delta?.rmse_diff_kw === 'number'
       ? valData.cumulative_learning_delta.rmse_diff_kw
@@ -109,15 +155,18 @@ export const ValidationReportView: React.FC<ValidationReportViewProps> = ({ onBa
       : null;
 
   const comparisonChartData = valData.comparison_table.map((row) => ({
-    shortName: row.name.replace('Model ', 'M'),
+    shortName: CHART_SHORT_LABELS[row.model_key] || row.name.replace('Model ', 'M'),
     fullName: row.name,
     mae: row.mae_kw,
     rmse: row.rmse_kw,
     isBest: row.model_key === valData.best_model.key,
   }));
 
-  const selectionReason =
-    valData.best_model.selection_criteria || valData.best_model.selection_reason || '';
+  const selectionReason = formatSelectionReason(
+    valData.best_model.selection_criteria || valData.best_model.selection_reason || ''
+  );
+  const formattedPeriod = formatPeriodRange(valData.test_set?.period);
+  const formattedEvalDate = formatEvaluatedAt(valData.evaluated_at);
 
   return (
     <div className="space-y-8">
@@ -129,7 +178,7 @@ export const ValidationReportView: React.FC<ValidationReportViewProps> = ({ onBa
           className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-[#111827] transition-colors shadow-sm"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          <span>투자 결과로 돌아가기</span>
+          <span>이전 화면으로 돌아가기</span>
         </button>
 
         <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium">
@@ -146,35 +195,41 @@ export const ValidationReportView: React.FC<ValidationReportViewProps> = ({ onBa
 
       {/* Research Report Header */}
       <div className="space-y-2.5 max-w-3xl">
-        <div className="text-xs font-semibold text-[#D97706] uppercase tracking-wider">
-          상세 보고서 2 · AI 예측 신뢰도 검증
+        <div className="text-xs font-semibold text-[#D97706] tracking-wider">
+          예측 모델 실측 검증 리포트
         </div>
         <h1 className="text-2xl sm:text-[30px] font-bold tracking-tight text-[#111827] leading-snug">
           실측 발전소 블라인드 테스트로 검증한 예측 모델 정확도
         </h1>
         <p className="text-sm sm:text-[15px] text-slate-500 leading-relaxed">
-          특정 모델이 우수할 것이라는 사전 가정 없이, 동일한 미래 테스트 기간(
-          <span className="tabular-nums">{valData.test_set?.period}</span>)에서 4가지 방식과
-          누적 학습 버전을 공정하게 평가한 실측 검증 결과입니다.
+          특정 모델이 우수할 것이라는 사전 가정 없이, 동일한 미래 테스트 기간{' '}
+          <span className="tabular-nums font-medium text-slate-700">{formattedPeriod}</span>에서
+          4가지 방식과 누적 학습 버전을 공정하게 평가한 실측 검증 결과입니다.
         </p>
       </div>
 
       {/* 2-Stage Lifecycle Architecture Narrative */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-3 shadow-sm">
         <div className="text-xs font-bold text-[#111827]">
-          왜 메인 시뮬레이터는 물리 모델(pvlib)을 쓰고, 여기서는 XGBoost를 검증할까요? (2단계 라이프사이클)
+          왜 신규 부지 예측에는 물리 모델(pvlib)을 쓰고, 운영 단계에서는 XGBoost를 검증할까요?
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs leading-relaxed">
           <div className="rounded-xl bg-[#F8FAFC] border border-slate-200/80 p-3.5 space-y-1">
-            <div className="font-bold text-[#111827]">Stage 1 · 착공 전 신규 부지 (현재 메인 화면)</div>
+            <div className="font-bold text-[#111827]">Stage 1 · 착공 전 신규 부지 (현재 시뮬레이터)</div>
             <p className="text-slate-600">
-              예비 투자 단계에서는 과거 실측 발전 이력이 존재하지 않으므로, 제주 9개 권역 표준기상년(PVGIS TMY)·지형 음영(DEM)·14% 시스템 손실을 반영한 결정론적 물리 모델(<code className="font-mono text-[11px]">pvlib</code>)로 보수적인 1차 사업성을 산출합니다.
+              예비 투자 단계에서는 과거 실측 발전 이력이 존재하지 않으므로, 제주 9개 권역 표준기상년(PVGIS TMY)·지형 음영(DEM)·가로 2단(2L) 어레이 및 스트링 정합·상용 인버터 규격·14% 시스템 손실을 반영한 결정론적 물리 모델(
+              <code className="font-mono text-[11px]">pvlib</code>)로 보수적인 1차 사업성을 산출합니다.
             </p>
           </div>
           <div className="rounded-xl bg-emerald-50/60 border border-emerald-200/80 p-3.5 space-y-1">
-            <div className="font-bold text-emerald-950">Stage 2 · 준공 후 운영 고도화 (Scenario B 파이프라인)</div>
+            <div className="font-bold text-emerald-950">Stage 2 · 준공 후 운영 고도화 (실측 누적 학습)</div>
             <p className="text-emerald-900">
-              발전소 준공 이후 15분 단위 실측 데이터가 누적되면 <code className="font-mono text-[11px]">BQML XGBoost</code> 및 누적 학습으로 전환해 인버터 클리핑과 현장 패턴을 학습함으로써 예측 오차를 물리 단독 대비 절반 이하(NRMSE 35.05% → 16.56%)로 낮출 수 있음을 아래 블라인드 테스트로 입증했습니다.
+              발전소 준공 이후 15분 단위 실측 데이터가 누적되면{' '}
+              <code className="font-mono text-[11px]">BQML XGBoost</code> 및 누적 학습으로 전환해 인버터 클리핑과 현장 패턴을 학습함으로써 예측 오차를 물리 단독 대비 절반 이하
+              {pvlibNrmse !== undefined && bestNrmse !== undefined
+                ? ` (NRMSE ${pvlibNrmse.toFixed(2)}% → ${bestNrmse.toFixed(2)}%)`
+                : ''}
+              로 낮출 수 있음을 아래 블라인드 테스트로 입증했습니다.
             </p>
           </div>
         </div>
@@ -270,15 +325,21 @@ export const ValidationReportView: React.FC<ValidationReportViewProps> = ({ onBa
               <div className="mt-1 text-2xl font-bold text-[#111827] tabular-nums">
                 {v1ToV2ImprovementPct ? `+${v1ToV2ImprovementPct}%` : '—'}
               </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">
-                동일 미학습 테스트 구간 비교
+              <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                {v1Nrmse !== undefined && v2Nrmse !== undefined
+                  ? `NRMSE ${v1Nrmse.toFixed(2)}% → ${v2Nrmse.toFixed(2)}%`
+                  : '동일 미학습 테스트 구간 비교'}
               </div>
             </div>
           </div>
 
           <p className="text-xs text-slate-600 leading-relaxed">
             {trainV1Rows && trainV2Rows && v1Rmse !== undefined && v2Rmse !== undefined && rmseDiff !== null
-              ? `초기 학습 데이터(${trainV1Rows.toLocaleString()}행)에 후속 실측 데이터를 누적해 ${trainV2Rows.toLocaleString()}행으로 확장 학습한 결과, 동일 테스트셋에서 Hybrid 모델의 RMSE가 ${v1Rmse.toFixed(2)} ${valData.target_unit}에서 ${v2Rmse.toFixed(2)} ${valData.target_unit}로 ${Math.abs(rmseDiff).toFixed(2)} ${valData.target_unit} 개선되었습니다.`
+              ? `초기 학습 데이터(${trainV1Rows.toLocaleString()}행)에 후속 실측 데이터를 누적해 ${trainV2Rows.toLocaleString()}행으로 확장 학습한 결과, 동일 테스트셋에서 Hybrid 모델의 RMSE가 ${v1Rmse.toFixed(2)} ${valData.target_unit}에서 ${v2Rmse.toFixed(2)} ${valData.target_unit}로 ${Math.abs(rmseDiff).toFixed(2)} ${valData.target_unit} 개선되었습니다.${
+                  v1MeanPred !== undefined && v2MeanPred !== undefined && meanActual !== undefined
+                    ? ` 평균 예측치 역시 실측 평균(${meanActual.toFixed(2)} ${valData.target_unit})에 근접했습니다(${v1MeanPred.toFixed(2)} → ${v2MeanPred.toFixed(2)} ${valData.target_unit}).`
+                    : ''
+                }`
               : '누적 데이터 확장에 따른 오차 감소 효과가 검증되었습니다.'}
           </p>
         </div>
@@ -291,9 +352,8 @@ export const ValidationReportView: React.FC<ValidationReportViewProps> = ({ onBa
             <h2 className="text-lg font-bold text-[#111827]">
               모델별 예측 오차 비교 (낮을수록 정확)
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              평가 대상 변수: {valData.target_variable} ({valData.target_unit}) · 테스트 기간{' '}
-              {valData.test_set?.period}
+            <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+              평가 지표: 15분 단위 AC 발전 출력 ({valData.target_unit}) · 테스트 기간 {formattedPeriod}
             </p>
           </div>
           <div className="flex items-center gap-4 text-xs text-slate-600">
@@ -316,7 +376,11 @@ export const ValidationReportView: React.FC<ValidationReportViewProps> = ({ onBa
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={comparisonChartData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-              <XAxis dataKey="shortName" tick={{ fontSize: 11, fill: '#475569' }} />
+              <XAxis
+                dataKey="shortName"
+                interval={0}
+                tick={{ fontSize: 11, fill: '#475569' }}
+              />
               <YAxis tick={{ fontSize: 11, fill: '#64748B' }} unit={` ${valData.target_unit}`} />
               <Tooltip
                 contentStyle={{
@@ -327,6 +391,7 @@ export const ValidationReportView: React.FC<ValidationReportViewProps> = ({ onBa
                   fontSize: '12px',
                   boxShadow: '0 10px 25px rgba(15,23,42,0.08)',
                 }}
+                labelFormatter={(_label, payload) => payload?.[0]?.payload?.fullName || ''}
                 formatter={(val: any, name: any) => [
                   `${Number(val).toFixed(2)} ${valData.target_unit}`,
                   name === 'mae' ? 'MAE' : 'RMSE',
@@ -353,7 +418,7 @@ export const ValidationReportView: React.FC<ValidationReportViewProps> = ({ onBa
             전체 모델 실측 성능 비교표
           </h2>
           <span className="text-xs text-slate-400 tabular-nums">
-            평가 일시: {valData.evaluated_at}
+            평가 기준: {formattedEvalDate}
           </span>
         </div>
 
@@ -394,7 +459,9 @@ export const ValidationReportView: React.FC<ValidationReportViewProps> = ({ onBa
                       </div>
                     </td>
                     <td className="py-3.5 px-4 text-slate-600">{typeLabel}</td>
-                    <td className="py-3.5 px-4 text-slate-600">{row.training_period}</td>
+                    <td className="py-3.5 px-4 text-slate-600">
+                      {TRAINING_PERIOD_LABELS[row.training_period] || row.training_period}
+                    </td>
                     <td className="py-3.5 px-4 font-medium">{row.mae_kw.toFixed(2)}</td>
                     <td className="py-3.5 px-4 font-semibold text-[#111827]">
                       {row.rmse_kw.toFixed(2)}
@@ -436,19 +503,19 @@ export const ValidationReportView: React.FC<ValidationReportViewProps> = ({ onBa
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           {[
             {
-              label: 'Train v1 (초기 학습)',
+              label: '초기 학습 (v1)',
               split: valData.splits_summary?.v_pvdaq_train_v1,
             },
             {
-              label: 'Train v2 (누적 학습)',
+              label: '누적 학습 (v2)',
               split: valData.splits_summary?.v_pvdaq_train_v2,
             },
             {
-              label: 'Validation (검증)',
+              label: '검증 구간',
               split: valData.splits_summary?.v_pvdaq_val,
             },
             {
-              label: 'Test (블라인드 평가)',
+              label: '블라인드 테스트',
               split: valData.splits_summary?.v_pvdaq_test,
             },
           ].map(({ label, split }) => (
@@ -462,7 +529,7 @@ export const ValidationReportView: React.FC<ValidationReportViewProps> = ({ onBa
               </div>
               {split && (
                 <div className="text-[11px] text-slate-400 tabular-nums">
-                  {split.min_time_utc.slice(0, 10)} ~ {split.max_time_utc.slice(0, 10)}
+                  {formatSplitDate(split.min_time_utc)} ~ {formatSplitDate(split.max_time_utc)}
                 </div>
               )}
             </div>

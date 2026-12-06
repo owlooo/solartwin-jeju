@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, FileText, Globe, ShieldCheck, Sun, TrendingUp } from 'lucide-react';
 
 export type StageStatus = 'idle' | 'running' | 'done';
@@ -25,23 +25,6 @@ export interface AgentBeamTrackerProps {
   currentActivity: string;
 }
 
-interface NodeMeta {
-  key: keyof AgentBeamTrackerProps['statuses'];
-  title: string;
-  xPct: number;
-  y: number;
-  Icon: React.FC<{ className?: string }>;
-}
-
-const NODES: NodeMeta[] = [
-  { key: 'design', title: '발전량 설계', xPct: 14, y: 92, Icon: Sun },
-  { key: 'biz', title: '수익성 분석', xPct: 38.5, y: 44, Icon: TrendingUp } as any,
-  { key: 'policy', title: '정책 · 인허가', xPct: 38.5, y: 140, Icon: FileText },
-  { key: 'regulatory', title: '최신 법령 검증', xPct: 63.5, y: 92, Icon: Globe },
-  { key: 'validation', title: '수치 · 출처 감사', xPct: 87, y: 92, Icon: ShieldCheck },
-];
-
-// Normalize 'biz' -> 'business' cleanly
 const NODE_LIST: Array<{
   key: keyof AgentBeamTrackerProps['statuses'];
   title: string;
@@ -71,8 +54,6 @@ const EDGES: Array<{
   { id: 'e5', from: 'regulatory', to: 'validation', x1: 463, x2: 648, d: 'M 463 92 L 648 92' },
 ];
 
-void NODES;
-
 export const AgentBeamTracker: React.FC<AgentBeamTrackerProps> = ({
   siteName,
   strategyTitle,
@@ -83,11 +64,30 @@ export const AgentBeamTracker: React.FC<AgentBeamTrackerProps> = ({
   currentActivity,
 }) => {
   const gradRefs = useRef<Record<string, SVGLinearGradientElement | null>>({});
+  const statusesRef = useRef(statuses);
+  statusesRef.current = statuses;
 
-  // Smooth Magic UI AnimatedBeam gradient sweep on active edges
-  const hasActiveBeam = EDGES.some(
-    (e) => statuses[e.from] === 'done' && statuses[e.to] === 'running'
-  );
+  const [elapsedSec, setElapsedSec] = useState<number>(0);
+
+  const isComplete = statuses.validation === 'done';
+  useEffect(() => {
+    if (isComplete) return;
+    const timer = setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isComplete]);
+
+  const statusKey = `${statuses.design}|${statuses.business}|${statuses.policy}|${statuses.regulatory}|${statuses.validation}`;
+
+  const isEdgeBeamActive = (
+    edge: (typeof EDGES)[number],
+    st: AgentBeamTrackerProps['statuses']
+  ) =>
+    (st[edge.from] === 'done' && st[edge.to] === 'running') ||
+    (edge.from === 'design' && st.design === 'running');
+
+  const hasActiveBeam = EDGES.some((e) => isEdgeBeamActive(e, statuses));
 
   useEffect(() => {
     if (!hasActiveBeam) return;
@@ -96,8 +96,9 @@ export const AgentBeamTracker: React.FC<AgentBeamTrackerProps> = ({
 
     const tick = () => {
       phase = (phase + 0.015) % 1;
+      const cur = statusesRef.current;
       for (const e of EDGES) {
-        if (statuses[e.from] === 'done' && statuses[e.to] === 'running') {
+        if (isEdgeBeamActive(e, cur)) {
           const grad = gradRefs.current[e.id];
           if (grad) {
             const span = e.x2 - e.x1;
@@ -113,22 +114,19 @@ export const AgentBeamTracker: React.FC<AgentBeamTrackerProps> = ({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [hasActiveBeam, statuses]);
+  }, [hasActiveBeam, statusKey]);
 
-  // Build concise homeowner-friendly ChainOfThought steps
   const cotSteps: Array<{ status: 'done' | 'active' | 'pending'; text: string }> = [];
 
   if (statuses.design === 'done') {
     cotSteps.push({
       status: 'done',
-      text: badges.design
-        ? `발전량 설계 완료 · ${badges.design}`
-        : '일사량과 지형 음영을 반영한 발전량 계산을 마쳤습니다.',
+      text: badges.design ? `발전량 설계 · ${badges.design}` : '발전량 설계 · 완료',
     });
   } else {
     cotSteps.push({
       status: 'active',
-      text: '선택한 필지 중심좌표로 제주 일사량과 지형 음영을 계산하고 있습니다.',
+      text: '일사량 · 지형 음영 계산 중',
     });
   }
 
@@ -136,66 +134,72 @@ export const AgentBeamTracker: React.FC<AgentBeamTrackerProps> = ({
     if (statuses.business === 'done' && statuses.policy === 'done') {
       cotSteps.push({
         status: 'done',
-        text: [badges.business, badges.policy].filter(Boolean).join(' · ') || '수익성 분석과 인허가 검토를 마쳤습니다.',
+        text:
+          [
+            badges.business ? `수익성 분석 · ${badges.business}` : '수익성 분석 · 완료',
+            badges.policy ? `정책 · 인허가 · ${badges.policy}` : '정책 · 인허가 · 완료',
+          ].join('  |  '),
       });
     } else {
       if (statuses.business === 'running') {
-        cotSteps.push({
-          status: 'active',
-          text: 'REC 가중치와 출력제어 시나리오별 20년 수익성을 계산하고 있습니다.',
-        });
+        cotSteps.push({ status: 'active', text: '수익성 · 출력제어 계산 중' });
       } else if (statuses.business === 'done') {
         cotSteps.push({
           status: 'done',
-          text: badges.business ? `수익성 분석 완료 · ${badges.business}` : '수익성 분석을 마쳤습니다.',
+          text: badges.business ? `수익성 분석 · ${badges.business}` : '수익성 분석 · 완료',
         });
       }
       if (statuses.policy === 'running') {
-        cotSteps.push({
-          status: 'active',
-          text: '지목과 설비 규모에 맞는 2027 개정 인허가 기준을 검토하고 있습니다.',
-        });
+        cotSteps.push({ status: 'active', text: '지목 · 인허가 규정 검토 중' });
       } else if (statuses.policy === 'done') {
         cotSteps.push({
           status: 'done',
-          text: badges.policy ? `정책 · 인허가 검토 완료 · ${badges.policy}` : '정책 · 인허가 검토를 마쳤습니다.',
+          text: badges.policy ? `정책 · 인허가 · ${badges.policy}` : '정책 · 인허가 · 완료',
         });
       }
     }
   }
 
   if (statuses.regulatory === 'running') {
-    cotSteps.push({
-      status: 'active',
-      text: '2027년 시행 원격제어 확대와 전력거래 시장 기준을 최신 공고와 대조 중입니다.',
-    });
+    cotSteps.push({ status: 'active', text: '2027 법령 · 전력거래 확인 중' });
   } else if (statuses.regulatory === 'done') {
     cotSteps.push({
       status: 'done',
-      text: badges.regulatory ? `최신 법령 검증 완료 · ${badges.regulatory}` : '최신 법령 · 전력거래 기준 확인을 마쳤습니다.',
+      text: badges.regulatory ? `최신 법령 · ${badges.regulatory}` : '최신 법령 · 완료',
     });
   }
 
   if (statuses.validation === 'running') {
-    cotSteps.push({
-      status: 'active',
-      text: '리포트 본문 수치와 계산 엔진 결과, 인용 출처 유효성을 최종 점검하고 있습니다.',
-    });
+    cotSteps.push({ status: 'active', text: '수치 · 출처 최종 검증 중' });
   } else if (statuses.validation === 'done') {
     cotSteps.push({
       status: 'done',
-      text: badges.validation ? `최종 감사 통과 · ${badges.validation}` : '수치 정확성과 출처 검증을 마쳤습니다.',
+      text: badges.validation ? `최종 검증 · ${badges.validation}` : '최종 검증 · 완료',
     });
   }
 
   const headerTitle =
     statuses.validation === 'done'
-      ? '모든 검토 및 검증을 마쳤습니다'
-      : currentActivity || '투자 검토 리포트를 작성하고 있습니다';
+      ? '검토 완료'
+      : currentActivity || '검토 진행 중';
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm">
-      {/* Top Visual Zone: Magic UI AnimatedBeam Diamond Flow */}
+      {/* Slim 2px Top Progress Bar */}
+      <div className="h-[2px] w-full bg-slate-100 overflow-hidden">
+        <div
+          style={{ width: `${isComplete ? 100 : Math.max(8, progressPct)}%` }}
+          className={`h-full transition-all duration-500 ${
+            isComplete
+              ? 'bg-emerald-500'
+              : progressPct === 0
+              ? 'bg-[#D97706] animate-pulse'
+              : 'bg-[#D97706]'
+          }`}
+        />
+      </div>
+
+      {/* Top Visual Zone: AnimatedBeam Diamond Flow */}
       <div className="w-full overflow-x-auto bg-white">
         <div className="relative min-w-[640px]" style={{ height: 184 }}>
           <svg
@@ -205,8 +209,7 @@ export const AgentBeamTracker: React.FC<AgentBeamTrackerProps> = ({
           >
             <defs>
               {EDGES.map((e) => {
-                const isBeam = statuses[e.from] === 'done' && statuses[e.to] === 'running';
-                if (!isBeam) return null;
+                if (!isEdgeBeamActive(e, statuses)) return null;
                 return (
                   <linearGradient
                     key={e.id}
@@ -244,7 +247,8 @@ export const AgentBeamTracker: React.FC<AgentBeamTrackerProps> = ({
             {/* Completed & Active Animated Beam Paths */}
             {EDGES.map((e) => {
               const isDone = statuses[e.from] === 'done' && statuses[e.to] === 'done';
-              const isBeam = statuses[e.from] === 'done' && statuses[e.to] === 'running';
+              const isBeam = isEdgeBeamActive(e, statuses);
+              const isStage1Preview = e.from === 'design' && statuses.design === 'running';
               if (isDone) {
                 return (
                   <path
@@ -265,7 +269,8 @@ export const AgentBeamTracker: React.FC<AgentBeamTrackerProps> = ({
                     d={e.d}
                     fill="none"
                     stroke={`url(#agent-beam-grad-${e.id})`}
-                    strokeWidth={3.2}
+                    strokeOpacity={isStage1Preview ? 0.55 : 1}
+                    strokeWidth={isStage1Preview ? 2.6 : 3.2}
                     strokeLinecap="round"
                   />
                 );
@@ -345,7 +350,7 @@ export const AgentBeamTracker: React.FC<AgentBeamTrackerProps> = ({
           </div>
           <span className="text-[11px] text-slate-500 tabular-nums shrink-0">
             {siteName} · {strategyTitle} ·{' '}
-            <strong className="text-[#111827]">{progressPct}%</strong>
+            <strong className="text-[#111827]">{progressPct}%</strong> · {elapsedSec}초
           </span>
         </div>
 

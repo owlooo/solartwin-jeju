@@ -144,14 +144,14 @@ const SnapshotCanvas: React.FC<SnapshotCanvasProps> = ({
             if (w >= 500) {
               map.fitBounds(bounds, {
                 paddingTopLeft: [26, 62],
-                paddingBottomRight: [252, 162],
+                paddingBottomRight: [252, 192],
                 maxZoom: 20.5,
                 animate: false,
               });
             } else {
               map.fitBounds(bounds, {
                 paddingTopLeft: [16, 52],
-                paddingBottomRight: [16, 152],
+                paddingBottomRight: [16, 182],
                 maxZoom: 20.5,
                 animate: false,
               });
@@ -203,14 +203,14 @@ const SnapshotCanvas: React.FC<SnapshotCanvasProps> = ({
           if (w >= 500) {
             map.fitBounds(bounds, {
               paddingTopLeft: [26, 62],
-              paddingBottomRight: [252, 162],
+              paddingBottomRight: [252, 192],
               maxZoom: 20.5,
               animate: false,
             });
           } else {
             map.fitBounds(bounds, {
               paddingTopLeft: [16, 52],
-              paddingBottomRight: [16, 152],
+              paddingBottomRight: [16, 182],
               maxZoom: 20.5,
               animate: false,
             });
@@ -414,7 +414,7 @@ export const FramedParcelSnapshot: React.FC<FramedParcelSnapshotProps> = ({
 
   const { parcel } = packResult;
   const parcelPyeong = sqmToPyeong(parcel.area_sqm);
-  const strategyLabel = packResult.is_under_90kw_parcel
+  const strategyLabel = packResult.is_under_100kw_parcel
     ? '최적 배치'
     : selectedStrategy === 'strategy_a'
     ? '소규모 효율형'
@@ -522,26 +522,37 @@ export const FramedParcelSnapshot: React.FC<FramedParcelSnapshotProps> = ({
               </span>
             </div>
 
-            <div className="px-2.5 py-1.5 border-b border-slate-300 flex items-center justify-between gap-2 bg-white">
-              <span className="font-bold truncate">
-                {parcel.eupmyeondong} {parcel.jibun_norm}
-              </span>
-              <span className="text-slate-600 tabular-nums shrink-0">
-                지목 {parcel.jimok || '-'} · {parcel.area_sqm.toLocaleString()}㎡
-              </span>
+            <div className="px-2.5 py-1.5 border-b border-slate-300 bg-white">
+              <div className="text-[9px] text-slate-500">대지 위치</div>
+              <div className="mt-0.5 font-bold truncate" title={parcel.full_address}>
+                {(parcel.full_address || `${parcel.eupmyeondong} ${parcel.jibun_norm}`).replace(/^제주특별자치도\s+/, '')}
+              </div>
             </div>
 
             <div className="grid grid-cols-2 divide-x divide-slate-300 bg-white">
               <div className="px-2.5 py-1.5 border-b border-slate-300">
-                <div className="text-[9px] text-slate-500">모듈 수량</div>
+                <div className="text-[9px] text-slate-500">지목</div>
+                <div className="mt-0.5 font-bold">{parcel.jimok || '-'}</div>
+              </div>
+              <div className="px-2.5 py-1.5 border-b border-slate-300">
+                <div className="text-[9px] text-slate-500">대지 면적</div>
                 <div className="mt-0.5 font-bold tabular-nums">
-                  {activePacking.module_count}장 ({activePacking.module_watt}W)
+                  {parcel.area_sqm.toLocaleString()}㎡
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 divide-x divide-slate-300 bg-white">
+              <div className="px-2.5 py-1.5 border-b border-slate-300">
+                <div className="text-[9px] text-slate-500">설치 용량</div>
+                <div className="mt-0.5 font-bold tabular-nums">
+                  {activePacking.dc_capacity_kw}kWp
                 </div>
               </div>
               <div className="px-2.5 py-1.5 border-b border-slate-300">
-                <div className="text-[9px] text-slate-500">설비 용량</div>
+                <div className="text-[9px] text-slate-500">태양광 모듈</div>
                 <div className="mt-0.5 font-bold tabular-nums">
-                  DC {activePacking.dc_capacity_kw}kW
+                  {activePacking.module_watt}W × {activePacking.module_count}매
                 </div>
               </div>
             </div>
@@ -550,28 +561,30 @@ export const FramedParcelSnapshot: React.FC<FramedParcelSnapshotProps> = ({
               <div className="px-2.5 py-1.5 border-b border-slate-300">
                 <div className="text-[9px] text-slate-500">인버터</div>
                 <div className="mt-0.5 font-bold tabular-nums">
-                  AC {activePacking.inverter_ac_kw}kW
+                  {activePacking.inverter_spec_label || `AC ${activePacking.inverter_ac_kw}kW`}
                 </div>
               </div>
               <div className="px-2.5 py-1.5 border-b border-slate-300">
-                <div className="text-[9px] text-slate-500">경사 · 이격</div>
+                <div className="text-[9px] text-slate-500">스트링 (2L)</div>
                 <div className="mt-0.5 font-bold tabular-nums">
-                  {packResult.tilt_deg}° / {packResult.boundary_setback_m}m
+                  {activePacking.string_series_count && activePacking.string_parallel_count
+                    ? `${activePacking.string_series_count}직렬 × ${activePacking.string_parallel_count}`
+                    : `${packResult.tilt_deg}° / ${packResult.boundary_setback_m}m`}
                 </div>
               </div>
             </div>
 
             <div className="grid grid-cols-2 divide-x divide-slate-300 bg-white">
               <div className="px-2.5 py-1.5">
-                <div className="text-[9px] text-slate-500">열간 거리</div>
+                <div className="text-[9px] text-slate-500">어레이 · 경사</div>
                 <div className="mt-0.5 font-bold tabular-nums">
-                  {packResult.row_pitch_m.toFixed(1)}m
+                  {packResult.row_pitch_m.toFixed(1)}m / {packResult.tilt_deg}°
                 </div>
               </div>
               <div className="px-2.5 py-1.5">
-                <div className="text-[9px] text-slate-500">부지 활용</div>
+                <div className="text-[9px] text-slate-500">부지 점유율</div>
                 <div className="mt-0.5 font-bold tabular-nums">
-                  설치 {activePacking.occupied_area_pct}% · 여유 {activePacking.idle_area_pct}%
+                  {activePacking.occupied_area_pct}%
                 </div>
               </div>
             </div>
@@ -657,7 +670,7 @@ export const FramedParcelSnapshot: React.FC<FramedParcelSnapshotProps> = ({
             </span>
             <span className="tabular-nums text-slate-500">
               {mode === 'blueprint' && activePacking
-                ? `패널 ${activePacking.module_count}장 (${activePacking.dc_capacity_kw}kW) · 남는 땅 ${activePacking.idle_area_pct}%`
+                ? `패널 ${activePacking.module_count}장 (${activePacking.dc_capacity_kw}kW) · 부지 점유 ${activePacking.occupied_area_pct}%`
                 : `${parcel.area_sqm.toLocaleString()}㎡ (약 ${parcelPyeong.toLocaleString()}평)`}
             </span>
           </div>
@@ -688,8 +701,8 @@ export const FramedParcelSnapshot: React.FC<FramedParcelSnapshotProps> = ({
                   {parcel.full_address} · {mode === 'blueprint' ? '배치 가도면' : '지적도'}
                   {activePacking && (
                     <span className="ml-2 text-xs font-medium text-slate-500 tabular-nums">
-                      ({activePacking.module_count}장 · {activePacking.dc_capacity_kw}kW · 남는 땅{' '}
-                      {activePacking.idle_area_pct}%)
+                      ({activePacking.module_count}장 · {activePacking.dc_capacity_kw}kW · 부지 점유{' '}
+                      {activePacking.occupied_area_pct}%)
                     </span>
                   )}
                 </div>
