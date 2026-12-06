@@ -74,19 +74,24 @@ def simulate_jeju_design_tool(
     module_count: int = 160,
     module_watt: float = 625.0,
     inverter_ac_kw: float = 100.0,
+    custom_lat: Optional[float] = None,
+    custom_lon: Optional[float] = None,
     tool_context: Optional[ToolContext] = None
 ) -> Dict[str, Any]:
     """
     Simulates annual and monthly physics generation for a Jeju solar installation using pvlib.
     Calculates deterministic annual generation (kWh), capacity factor, and system DC capacity (kW).
+    Uses parcel centroid coordinates (custom_lat/custom_lon) when provided so Step 5 matches Step 3-4 exactly.
     
     Args:
-        preset_id: Site preset ID ('jeju_gyorae', 'jeju_haengwon', 'jeju_susan')
+        preset_id: Site preset ID ('jeju_gyorae', 'jeju_haengwon', 'jeju_susan', etc.)
         tilt_deg: Panel tilt angle in degrees (0 to 90)
         azimuth_deg: Panel azimuth angle (180 = South)
         module_count: Number of solar panels (e.g. 160)
         module_watt: Watt-peak per panel (e.g. 625 W)
         inverter_ac_kw: Inverter AC rated capacity in kW (e.g. 100 kW)
+        custom_lat: Optional exact parcel centroid latitude (EPSG:4326)
+        custom_lon: Optional exact parcel centroid longitude (EPSG:4326)
     """
     # 1. Validate presets
     weather_file = PRESETS_DIR / f"jeju_weather_{preset_id}.parquet"
@@ -94,10 +99,18 @@ def simulate_jeju_design_tool(
         preset_id = "jeju_gyorae"
         weather_file = PRESETS_DIR / f"jeju_weather_{preset_id}.parquet"
 
-    # Coordinates mapping across all 9 Jeju stations
-    lat, lon, site_name = JEJU_WEATHER_STATIONS.get(
+    # Coordinates mapping across all 9 Jeju stations, overridden by exact parcel centroid if provided
+    station_lat, station_lon, site_name = JEJU_WEATHER_STATIONS.get(
         preset_id, JEJU_WEATHER_STATIONS["jeju_gyorae"]
     )
+    if custom_lat is not None and custom_lon is not None:
+        lat = float(custom_lat)
+        lon = float(custom_lon)
+        coordinate_source = "parcel_centroid"
+    else:
+        lat = station_lat
+        lon = station_lon
+        coordinate_source = "station_preset"
 
     horizon_profile: Optional[Dict[float, float]] = None
     horizons_file = PRESETS_DIR / "jeju_horizons.json"
@@ -128,6 +141,9 @@ def simulate_jeju_design_tool(
     result = {
         "preset_id": preset_id,
         "site_name": site_name,
+        "lat": lat,
+        "lon": lon,
+        "coordinate_source": coordinate_source,
         "system_dc_kw": sim_result["system_dc_kw"],
         "inverter_ac_kw": inverter_ac_kw,
         "tilt_deg": tilt_deg,

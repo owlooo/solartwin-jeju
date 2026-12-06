@@ -153,6 +153,8 @@ class AgentAnalyzeStreamRequest(BaseModel):
     parcel_area_sqm: Optional[float] = Field(default=None, description="For scenario_a: Parcel area in sqm")
     idle_area_pct: Optional[float] = Field(default=None, description="For scenario_a: Remaining idle land %")
     strategy_label: Optional[str] = Field(default=None, description="For scenario_a: Selected strategy label")
+    custom_lat: Optional[float] = Field(default=None, ge=-90.0, le=90.0, description="For scenario_a: Selected parcel centroid latitude")
+    custom_lon: Optional[float] = Field(default=None, ge=-180.0, le=180.0, description="For scenario_a: Selected parcel centroid longitude")
     target_date: Optional[str] = Field(default="2025-10-15", description="For scenario_b: Date to diagnose (YYYY-MM-DD)")
     anomaly_threshold: Optional[float] = Field(default=0.15, description="For scenario_b: Residual deviation threshold")
 

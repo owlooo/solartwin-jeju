@@ -34,7 +34,7 @@ BigQuery GIS `jeju_parcels` 테이블에서 `geom` 컬럼을 제외하고 주소
 **Response (`ParcelPackResponse`)**:
 - `parcel`, `parcel_geojson`, `usable_polygon_geojson`, `nearest_weather` (9개 제주 권역 중 최근접 기상/지형음영 매칭)
 - `feasible`, `infeasible_reason`, `is_under_90kw_parcel`, `row_pitch_m`
-- `packing_a` (가성비 실속형 ≤140장 / 87.5kW), `packing_b` (최대 패킹)
+- `packing_a` (소규모 효율형 ≤140장 / 87.5kW ≤ 100kW 우대), `packing_b` (최대 수익형 · 20kW+ LTE 원격제어 ~200만 원 + >100kW 수전·안전관리 증분 반영)
 - `simulation_a`, `simulation_b` (`PhysicalSimulationResponse`: 14% 손실·지형 음영·RPS 구간별 REC 가중치·0/5/10% 출력제어 재무 포함)
 
 ---
@@ -79,8 +79,9 @@ BigQuery GIS `jeju_parcels` 테이블에서 `geom` 컬럼을 제외하고 주소
 
 ### `POST /api/agents/analyze/stream`
 Google ADK 2.16.0 + Vertex AI(`gemini-3.8-flash`, `location="global"`) 워크플로우를 실행하고 `text/event-stream`으로 스트리밍합니다.
-- **`scenario_a` (메인 UI · 토지주 투자 검토)**: `design_agent` → `ParallelAgent[business_agent, policy_rag_agent]` → `validator`
+- **`scenario_a` (메인 UI · 토지주 투자 검토)**: `design_agent` (`custom_lat`/`custom_lon` 필지 중심좌표 동기화) → `ParallelAgent[business_agent, policy_rag_agent]` → `regulatory_verifier_agent` (`google_search` 현행성 교차검증 + 일 단위 캐시) → `validator` (9항목 감사)
 - **`scenario_b` (백엔드 확장 · 운영 이상진단)**: `diagnosis_agent` → `ParallelAgent[business_agent, design_agent]` → `validator`
+- `shared_state.citations`: 정책 문서, 시장·물리 가정(`ASSUMPTION_CITATIONS`), 실시간 웹 그라운딩 URL(`web_grounding_*`)을 통합 관리하며, 본문 `[[cite:id]]` 마커와 1:1 매핑됩니다.
 
 **SSE Payload Format**:
 ```text

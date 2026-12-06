@@ -149,20 +149,18 @@ export const ConversationalFlowView: React.FC = () => {
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
 
   // Selected parcel & packing state
-  interface OverlayState {
-    title: string;
-    messages: string[];
-    skippable?: boolean;
-  }
-  const [overlayState, setOverlayState] = useState<OverlayState | null>(null);
-  const [overlayMsgIdx, setOverlayMsgIdx] = useState<number>(0);
+  const [isLoadingParcel, setIsLoadingParcel] = useState<boolean>(false);
+  const [slowLoadingTitle, setSlowLoadingTitle] = useState<string | null>(null);
+  const [isRecalculating, setIsRecalculating] = useState<boolean>(false);
   const [packResult, setPackResult] = useState<ParcelPackResponse | null>(null);
   const [packError, setPackError] = useState<string | null>(null);
   const [strategy, setStrategy] = useState<'strategy_a' | 'strategy_b' | null>(null);
   const [tiltDeg, setTiltDeg] = useState<number>(25);
   const [boundarySetbackM, setBoundarySetbackM] = useState<number>(1.5);
   const packAbortRef = useRef<AbortController | null>(null);
-  const transitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const slowDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const slowShownAtRef = useRef<number | null>(null);
+  const slowHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Step 5 Dedicated AI Report Cache (keyed by pnu|strategy|tilt|setback) & Expert validation modal
   interface CachedReport {
@@ -194,29 +192,13 @@ export const ConversationalFlowView: React.FC = () => {
       packAbortRef.current?.abort();
       Object.values(runningAbortMapRef.current).forEach((abortFn) => abortFn?.());
       runningAbortMapRef.current = {};
-      if (transitionTimerRef.current) {
-        clearTimeout(transitionTimerRef.current);
-      }
+      if (slowDelayTimerRef.current) clearTimeout(slowDelayTimerRef.current);
+      if (slowHideTimerRef.current) clearTimeout(slowHideTimerRef.current);
       if (completionTimerRef.current) {
         clearTimeout(completionTimerRef.current);
       }
     };
   }, []);
-
-  useEffect(() => {
-    if (!overlayState) {
-      setOverlayMsgIdx(0);
-      return;
-    }
-    setOverlayMsgIdx(0);
-    if (overlayState.messages.length <= 1) return;
-    const interval = setInterval(() => {
-      setOverlayMsgIdx((prev) =>
-        prev < overlayState.messages.length - 1 ? prev + 1 : prev
-      );
-    }, 580);
-    return () => clearInterval(interval);
-  }, [overlayState]);
 
   // Close search dropdown on outside click
   useEffect(() => {
@@ -263,18 +245,26 @@ export const ConversationalFlowView: React.FC = () => {
     const controller = new AbortController();
     packAbortRef.current = controller;
 
+    if (slowDelayTimerRef.current) clearTimeout(slowDelayTimerRef.current);
+    if (slowHideTimerRef.current) clearTimeout(slowHideTimerRef.current);
+    slowShownAtRef.current = null;
+
     setDropdownOpen(false);
     setPackError(null);
-    setOverlayState({
-      title: displayLabel,
-      messages: [
-        '실제 지적도를 가져오고 있어요…',
-        '땅 모양에 맞춰 배치를 계산하고 있어요…',
-      ],
-    });
+    setIsLoadingParcel(true);
+    setSlowLoadingTitle(null);
     setTiltDeg(25);
     setBoundarySetbackM(1.5);
     setStrategy(null);
+
+    // 220ms threshold: only show compact toast card if request takes longer
+    slowDelayTimerRef.current = setTimeout(() => {
+      slowShownAtRef.current = Date.now();
+      setSlowLoadingTitle(displayLabel);
+    }, 220);
+
+    let nextRes: ParcelPackResponse | null = null;
+    let nextErr: string | null = null;
 
     try {
       const res = await packParcel(
@@ -282,28 +272,55 @@ export const ConversationalFlowView: React.FC = () => {
         { tilt_deg: 25, azimuth_deg: 180, boundary_setback_m: 1.5 },
         controller.signal
       );
-      setPackResult(res);
-      if (res.feasible) {
-        if (res.is_under_90kw_parcel) {
-          setStrategy('strategy_a');
-        }
-        setViewStep('choose');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      } else {
-        setPackError(
-          res.infeasible_reason ||
-            '아쉽지만 이 땅은 폭이 너무 좁아 태양광 패널을 놓을 수 없어요. 다른 주소를 찾아볼까요?'
-        );
-      }
+      nextRes = res;
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
-        setPackError('땅 정보를 불러오는 중 잠시 문제가 생겼어요. 다시 시도해 주세요.');
-      }
-    } finally {
-      if (packAbortRef.current === controller) {
-        setOverlayState(null);
+        nextErr = '땅 정보를 불러오는 중 잠시 문제가 생겼어요. 다시 시도해 주세요.';
       }
     }
+
+    if (packAbortRef.current !== controller) return;
+
+    if (slowDelayTimerRef.current) {
+      clearTimeout(slowDelayTimerRef.current);
+      slowDelayTimerRef.current = null;
+    }
+
+    const applyResult = () => {
+      setIsLoadingParcel(false);
+      setSlowLoadingTitle(null);
+      slowShownAtRef.current = null;
+      if (nextErr) {
+        setPackError(nextErr);
+        return;
+      }
+      if (nextRes) {
+        setPackResult(nextRes);
+        if (nextRes.feasible) {
+          if (nextRes.is_under_90kw_parcel) {
+            setStrategy('strategy_a');
+          }
+          setViewStep('choose');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else {
+          setPackError(
+            nextRes.infeasible_reason ||
+              '아쉽지만 이 땅은 폭이 너무 좁아 태양광 패널을 놓을 수 없어요. 다른 주소를 찾아볼까요?'
+          );
+        }
+      }
+    };
+
+    // If compact toast was shown, keep it at least 450ms to prevent flash
+    if (slowShownAtRef.current !== null) {
+      const elapsed = Date.now() - slowShownAtRef.current;
+      const remaining = Math.max(0, 450 - elapsed);
+      if (remaining > 0) {
+        slowHideTimerRef.current = setTimeout(applyResult, remaining);
+        return;
+      }
+    }
+    applyResult();
   };
 
   const handleRecalculateDetail = async (nextTilt: number, nextSetback: number) => {
@@ -311,10 +328,7 @@ export const ConversationalFlowView: React.FC = () => {
     packAbortRef.current?.abort();
     const controller = new AbortController();
     packAbortRef.current = controller;
-    setOverlayState({
-      title: packResult.parcel.full_address,
-      messages: ['변경한 조건으로 가도면과 수익을 다시 계산하고 있어요…'],
-    });
+    setIsRecalculating(true);
 
     try {
       const res = await packParcel(
@@ -325,7 +339,7 @@ export const ConversationalFlowView: React.FC = () => {
       setPackResult(res);
     } finally {
       if (packAbortRef.current === controller) {
-        setOverlayState(null);
+        setIsRecalculating(false);
       }
     }
   };
@@ -333,42 +347,6 @@ export const ConversationalFlowView: React.FC = () => {
   const handleConfirmStrategy = () => {
     const under90 = packResult?.is_under_90kw_parcel ?? false;
     if (!under90 && !strategy) return;
-    if (transitionTimerRef.current) {
-      clearTimeout(transitionTimerRef.current);
-      transitionTimerRef.current = null;
-    }
-    const countA = packResult?.packing_a?.module_count;
-    const countB = packResult?.packing_b?.module_count;
-    const title = under90
-      ? '소형 필지 최적 구성'
-      : strategy === 'strategy_a'
-      ? `가성비 실속형${countA ? ` · ${countA}장` : ''}`
-      : `땅 꽉 채우기${countB ? ` · ${countB}장` : ''}`;
-
-    setOverlayState({
-      title,
-      messages: [
-        '선택하신 배치의 연간 발전량을 계산하고 있어요…',
-        '초기 투자금과 손익분기, 예상 수익을 정리하고 있어요…',
-      ],
-      skippable: true,
-    });
-
-    transitionTimerRef.current = setTimeout(() => {
-      transitionTimerRef.current = null;
-      setOverlayState(null);
-      setViewStep('summary');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }, 1150);
-  };
-
-  const handleSkipOverlay = () => {
-    if (!overlayState?.skippable) return;
-    if (transitionTimerRef.current) {
-      clearTimeout(transitionTimerRef.current);
-      transitionTimerRef.current = null;
-    }
-    setOverlayState(null);
     setViewStep('summary');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -483,11 +461,13 @@ export const ConversationalFlowView: React.FC = () => {
         jimok: packResult.parcel.jimok,
         parcel_area_sqm: packResult.parcel.area_sqm,
         idle_area_pct: activePacking.idle_area_pct,
+        custom_lat: packResult.parcel.centroid_lat,
+        custom_lon: packResult.parcel.centroid_lon,
         strategy_label: isUnder90
           ? '소형 필지 최적 구성'
           : effectiveStrategy === 'strategy_a'
-          ? '가성비 실속형 (90kW 미만)'
-          : '땅 꽉 채우기 (최대 패킹)',
+          ? '소규모 효율형 (100kW 이하 우대)'
+          : '최대 수익형 (필지 전체 활용)',
       },
       (event) => {
         if (
@@ -537,11 +517,15 @@ export const ConversationalFlowView: React.FC = () => {
     if (!targetKey) return;
     runningAbortMapRef.current[targetKey]?.();
     delete runningAbortMapRef.current[targetKey];
+    dismissCompletionOverlay();
     setReportCache((prev) => {
-      const cur = prev[targetKey];
-      if (!cur) return prev;
-      return { ...prev, [targetKey]: { ...cur, running: false } };
+      if (!(targetKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[targetKey];
+      return next;
     });
+    setViewStep('detail');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleReset = () => {
@@ -611,17 +595,28 @@ export const ConversationalFlowView: React.FC = () => {
           </button>
 
           <div className="flex items-center gap-3 text-xs">
-            {viewStep !== 'welcome' && (
-              <button
-                type="button"
-                onClick={handleReset}
-                className="text-slate-500 hover:text-[#111827] font-medium transition-colors whitespace-nowrap"
-              >
-                다른 주소 찾기
-              </button>
-            )}
+            {viewStep !== 'welcome' &&
+              !(viewStep === 'report' && currentCachedReport?.running) && (
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="text-slate-500 hover:text-[#111827] font-medium transition-colors whitespace-nowrap"
+                >
+                  다른 주소 찾기
+                </button>
+              )}
           </div>
         </div>
+        {(isLoadingParcel || isRecalculating) && (
+          <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-amber-100 overflow-hidden">
+            <motion.div
+              initial={{ x: '-45%' }}
+              animate={{ x: '220%' }}
+              transition={{ duration: 0.95, repeat: Infinity, ease: 'easeInOut' }}
+              className="h-full w-1/3 bg-[#D97706] rounded-full"
+            />
+          </div>
+        )}
       </header>
 
       {/* Main Conversational Stage */}
@@ -757,7 +752,7 @@ export const ConversationalFlowView: React.FC = () => {
               </div>
 
                 {/* Polite Infeasible Notice */}
-              {packError && !overlayState && (
+              {packError && !isLoadingParcel && (
                 <div className="flex items-start gap-2.5 rounded-2xl bg-amber-50/70 border border-amber-200/80 px-4 py-3.5 text-xs text-amber-950 leading-relaxed">
                   <AlertTriangle className="h-4 w-4 text-[#D97706] shrink-0 mt-0.5" />
                   <span>{packError}</span>
@@ -803,15 +798,30 @@ export const ConversationalFlowView: React.FC = () => {
                       </h1>
                     </div>
 
+                    {/* 특수 설치 제한 지목만 선제 경고 (일반 농지/임야 안내는 Step 5 리포트에 위임) */}
+                    {(() => {
+                      const jm = (packResult.parcel.jimok || '').trim();
+                      const restricted = ['도로', '하천', '구거', '유지', '제방', '묘지', '공원', '철도', '사적지'];
+                      const isRestricted = restricted.some((k) => jm.includes(k));
+                      if (!isRestricted) return null;
+                      return (
+                        <div className="rounded-xl border border-red-200 bg-red-50/80 px-3.5 py-2.5 flex items-start gap-2 text-[11px] text-red-800 leading-snug">
+                          <AlertTriangle className="h-3.5 w-3.5 text-red-600 shrink-0 mt-0.5" />
+                          <span>
+                            <strong>지목 &lsquo;{jm}&rsquo; 주의:</strong> 공공·특수 용지 성격으로 일반 태양광 설치 제한 가능성이 매우 높은 지목입니다.
+                          </span>
+                        </div>
+                      );
+                    })()}
+
                     {isUnder90 ? (
                       <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-4 space-y-1.5">
                         <div className="text-sm font-bold text-[#111827]">
-                          이 땅은 아담해서 규제를 받지 않고 꽉 채울 수 있어요
+                          100kW 이하 소규모 우대 구간으로 깔끔하게 설치할 수 있어요
                         </div>
                         <p className="text-xs text-slate-600 leading-relaxed">
                           최대 배치 규모가 {packingB.dc_capacity_kw}kW({packingB.module_count}장)로
-                          제주 90kW 규제 기준 아래에 있어, 별도 제어 설비 비용 없이 가장 효율적으로
-                          설치할 수 있습니다.
+                          100kW 이하 우대 가중치(1.2) 구간 안에 들어가며, 2027.01 시행 LTE 원격제어(20kW 이상·약 200만 원)가 초기 투자비에 현실 반영되었습니다.
                         </p>
                       </div>
                     ) : (
@@ -821,13 +831,13 @@ export const ConversationalFlowView: React.FC = () => {
                             [
                               {
                                 id: 'strategy_a' as const,
-                                title: '가성비 실속형',
-                                sub: `90kW 미만 · ${packingA.module_count}장 (${packingA.dc_capacity_kw}kW)`,
+                                title: '소규모 효율형',
+                                sub: `100kW 이하 우대 · ${packingA.module_count}장 (${packingA.dc_capacity_kw}kW)`,
                               },
                               {
                                 id: 'strategy_b' as const,
-                                title: '땅 꽉 채우기',
-                                sub: `최대 패킹 · ${packingB.module_count}장 (${packingB.dc_capacity_kw}kW)`,
+                                title: '최대 수익형',
+                                sub: `필지 전체 활용 · ${packingB.module_count}장 (${packingB.dc_capacity_kw}kW)`,
                               },
                             ] as const
                           ).map((opt) => {
@@ -880,21 +890,20 @@ export const ConversationalFlowView: React.FC = () => {
                             ) : strategy === 'strategy_a' ? (
                               <>
                                 <strong className="text-[#111827]">
-                                  가성비 실속형을 고르셨어요.
+                                  소규모 효율형을 고르셨어요.
                                 </strong>{' '}
-                                90kW 미만이라 제주 출력제어 설비 추가 비용과 초기 부담을 줄일 수
-                                있고, 전체 땅의{' '}
+                                100kW 이하 소규모 우대 구간(87.5kW)을 유지해 100kW 초과 시 발생하는 수전설비·안전관리 초기 증분과 자부담을 줄이고, 전체 땅의{' '}
                                 <strong className="text-[#111827] tabular-nums">
                                   {packingA.idle_area_pct}% (약 {sqmToPyeong(packingA.idle_area_sqm)}평)
                                 </strong>
-                                를 주차장이나 창고·텃밭 등 다른 용도로 여유 있게 남길 수 있어요.
+                                를 주차장·창고·텃밭 등 유휴부지로 여유 있게 남길 수 있어요.
                               </>
                             ) : (
                               <>
                                 <strong className="text-[#111827]">
-                                  땅 꽉 채우기를 고르셨어요.
+                                  최대 수익형을 고르셨어요.
                                 </strong>{' '}
-                                90kW를 넘어 출력제어 설비가 추가되고 초기 투자금도 더 들어가지만,
+                                100kW를 넘으면 수전설비·안전관리 증분과 2027년 계약시장 입찰·출력제어 리스크가 커지지만,
                                 땅 모양에 맞춰{' '}
                                 <strong className="text-[#111827] tabular-nums">
                                   {packingB.module_count}장
@@ -978,11 +987,11 @@ export const ConversationalFlowView: React.FC = () => {
                           {isUnder90
                             ? '소형 필지 최적 구성'
                             : effectiveStrategy === 'strategy_a'
-                            ? '가성비 실속형 배치안'
-                            : '땅 꽉 채우기 배치안'}
+                            ? '소규모 효율형 배치안'
+                            : '최대 수익형 배치안'}
                         </p>
                         <span className="text-[11px] text-slate-400">
-                          · {isCurtailmentTarget ? '제주 출력제어 5% 반영 기준' : '90kW 미만 · 출력제어 미적용 기준'}
+                          · {isCurtailmentTarget ? '제주 출력제어 5% · 2027 LTE 단말 반영 기준' : '제주 출력제어 0% 기준'}
                         </span>
                       </div>
                       <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#111827] leading-snug">
@@ -1066,8 +1075,8 @@ export const ConversationalFlowView: React.FC = () => {
                         className="w-full rounded-2xl border border-slate-200 hover:bg-slate-50 px-4 py-3 text-sm font-medium text-slate-700 transition-colors"
                       >
                         {effectiveStrategy === 'strategy_a'
-                          ? '꽉 채우기로 바꿔보기'
-                          : '가성비로 바꿔보기'}
+                          ? '최대 수익형으로 바꿔보기'
+                          : '소규모 효율형으로 바꿔보기'}
                       </button>
                     )}
                   </div>
@@ -1111,17 +1120,21 @@ export const ConversationalFlowView: React.FC = () => {
                 </p>
               </div>
 
-              {/* 1. 가성비 vs 꽉 채우기 1:1 상세 비교 */}
+              {/* 1. 소규모 효율형 vs 최대 수익형 1:1 상세 비교 */}
               {!isUnder90 && packingA && packingB && simA && simB && (
-                <div className="rounded-2xl border border-slate-200 overflow-hidden">
+                <div
+                  className={`rounded-2xl border border-slate-200 overflow-hidden transition-opacity duration-200 ${
+                    isRecalculating ? 'opacity-55' : 'opacity-100'
+                  }`}
+                >
                   <div className="px-5 py-3.5 bg-[#FAFAFA] border-b border-slate-200 text-xs font-bold text-[#111827]">
-                    가성비 실속형 vs 땅 꽉 채우기 비교
+                    소규모 효율형 vs 최대 수익형 비교
                   </div>
                   <div className="divide-y divide-slate-100 text-xs px-5">
                     <div className="grid grid-cols-3 py-3 text-slate-400">
                       <span>비교 항목</span>
-                      <span className="text-right font-semibold text-[#111827]">가성비 실속형</span>
-                      <span className="text-right font-semibold text-[#111827]">땅 꽉 채우기</span>
+                      <span className="text-right font-semibold text-[#111827]">소규모 효율형</span>
+                      <span className="text-right font-semibold text-[#111827]">최대 수익형</span>
                     </div>
                     {[
                       ['설치 규모', `${packingA.module_count}장 (${packingA.dc_capacity_kw}kW)`, `${packingB.module_count}장 (${packingB.dc_capacity_kw}kW)`],
@@ -1181,12 +1194,12 @@ export const ConversationalFlowView: React.FC = () => {
                 <div className="flex justify-end">
                   <button
                     type="button"
-                    disabled={Boolean(overlayState)}
+                    disabled={isRecalculating}
                     onClick={() => handleRecalculateDetail(tiltDeg, boundarySetbackM)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#F4F5F7] hover:bg-slate-200 px-4 py-2 text-xs font-semibold text-[#111827]"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#F4F5F7] hover:bg-slate-200 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-[#111827]"
                   >
-                    <RefreshCw className={`h-3.5 w-3.5 ${overlayState ? 'animate-spin' : ''}`} />
-                    <span>조건 반영해 다시 계산</span>
+                    <RefreshCw className={`h-3.5 w-3.5 ${isRecalculating ? 'animate-spin' : ''}`} />
+                    <span>{isRecalculating ? '계산 반영 중…' : '조건 반영해 다시 계산'}</span>
                   </button>
                 </div>
               </div>
@@ -1294,7 +1307,7 @@ export const ConversationalFlowView: React.FC = () => {
                 strategyTitle={
                   isUnder90
                     ? `소형 필지 최적 구성 · ${activePacking.module_count}장 (${activePacking.dc_capacity_kw}kW)`
-                    : `${effectiveStrategy === 'strategy_a' ? '가성비 실속형' : '땅 꽉 채우기'} · ${activePacking.module_count}장 (${activePacking.dc_capacity_kw}kW)`
+                    : `${effectiveStrategy === 'strategy_a' ? '소규모 효율형' : '최대 수익형'} · ${activePacking.module_count}장 (${activePacking.dc_capacity_kw}kW)`
                 }
                 agentRunning={Boolean(currentCachedReport?.running)}
                 agentEvents={currentCachedReport?.events ?? []}
@@ -1315,90 +1328,50 @@ export const ConversationalFlowView: React.FC = () => {
                 }}
                 onStop={() => handleStopReport(currentReportKey)}
                 onRetry={() => handleOpenReport(true)}
+                onOpenValidationModal={() => setActiveReport('validation')}
               />
             </motion.section>
           )}
         </AnimatePresence>
       </main>
 
-      {/* Unobtrusive Validation Demo Footer (Hidden on Print) */}
-      <footer className="border-t border-slate-100 py-4 px-5 text-center print:hidden">
-        <button
-          type="button"
-          onClick={() => setActiveReport('validation')}
-          className="text-[11px] text-slate-400 hover:text-slate-600 underline underline-offset-2 transition-colors"
-        >
-          예측 모델 검증 근거 (PVDAQ 2107 · 4개 모델 비교)
-        </button>
-      </footer>
-
-      {/* Translucent Glass Loading Overlay (Zero Layout Shift) */}
-      <AnimatePresence>
-        {overlayState && (
-          <motion.div
-            key="chat-loading-overlay"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            onClick={overlayState.skippable ? handleSkipOverlay : undefined}
-            className={`fixed inset-0 z-[1100] bg-white/82 backdrop-blur-md flex items-center justify-center px-5 print:hidden ${
-              overlayState.skippable ? 'cursor-pointer' : ''
-            }`}
+      {/* Validation Demo Footer: Shown on Welcome Step Only (also accessible from Report Validation Tab) */}
+      {viewStep === 'welcome' && (
+        <footer className="border-t border-slate-100 py-4 px-5 text-center print:hidden">
+          <button
+            type="button"
+            onClick={() => setActiveReport('validation')}
+            className="text-[11px] text-slate-400 hover:text-slate-600 underline underline-offset-2 transition-colors"
           >
-            <motion.div
-              initial={{ opacity: 0, y: 10, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -8, scale: 0.97 }}
-              transition={SPRING_SMOOTH}
-              className="w-full max-w-sm text-center space-y-5"
-            >
-              <div className="mx-auto h-10 w-10 rounded-full bg-amber-50 border border-amber-200/80 flex items-center justify-center">
-                <span className="h-3 w-3 rounded-full bg-[#D97706] animate-pulse" />
-              </div>
+            예측 모델 검증 근거 (PVDAQ 2107 · 4개 모델 비교)
+          </button>
+        </footer>
+      )}
 
-              <div className="space-y-1.5">
-                <div className="text-[17px] font-bold tracking-tight text-[#111827]">
-                  {overlayState.title}
+      {/* Compact Delayed Glass Toast (Only shown if BigQuery lookup > 220ms, zero full-screen flash) */}
+      <AnimatePresence>
+        {slowLoadingTitle && (
+          <motion.div
+            key="chat-delayed-toast"
+            initial={{ opacity: 0, y: 8, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -6, scale: 0.96 }}
+            transition={{ duration: 0.18, ease: EASE_FLUID }}
+            className="fixed inset-0 z-[1100] pointer-events-none flex items-center justify-center px-5 print:hidden"
+          >
+            <div className="w-full max-w-xs rounded-2xl border border-slate-200/90 bg-white/95 backdrop-blur-md shadow-xl px-5 py-4 text-center space-y-2.5">
+              <div className="mx-auto h-7 w-7 rounded-full bg-amber-50 border border-amber-200/80 flex items-center justify-center">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#D97706] animate-pulse" />
+              </div>
+              <div className="space-y-0.5">
+                <div className="text-sm font-bold tracking-tight text-[#111827] truncate">
+                  {slowLoadingTitle}
                 </div>
-                <div className="h-5 flex items-center justify-center">
-                  <AnimatePresence mode="wait">
-                    <motion.p
-                      key={`${overlayState.title}-${Math.min(
-                        overlayMsgIdx,
-                        overlayState.messages.length - 1
-                      )}`}
-                      initial={{ opacity: 0, y: 4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -4 }}
-                      transition={{ duration: 0.16 }}
-                      className="text-sm text-slate-500"
-                    >
-                      {
-                        overlayState.messages[
-                          Math.min(overlayMsgIdx, overlayState.messages.length - 1)
-                        ]
-                      }
-                    </motion.p>
-                  </AnimatePresence>
-                </div>
-              </div>
-
-              <div className="mx-auto w-44 h-1 rounded-full bg-slate-200/80 overflow-hidden">
-                <motion.div
-                  initial={{ x: '-100%' }}
-                  animate={{ x: '200%' }}
-                  transition={{ duration: 1.05, repeat: Infinity, ease: 'easeInOut' }}
-                  className="h-full w-1/2 rounded-full bg-[#111827]"
-                />
-              </div>
-
-              {overlayState.skippable && (
-                <p className="text-[11px] text-slate-400">
-                  화면을 누르면 바로 이동해요
+                <p className="text-xs text-slate-500">
+                  실제 지적도와 배치안을 불러오고 있어요…
                 </p>
-              )}
-            </motion.div>
+              </div>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

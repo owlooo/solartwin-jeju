@@ -2,125 +2,219 @@
 SolarTwin JEJU - Structured Jeju Solar Policy & Power-Market Knowledge Base
 Ground-truth regulatory, RPS REC weighting, curtailment, and Jeju land-use references
 for the policy_rag_agent in Scenario A (investment pre-check).
+Updated for 2027-01-01 regulatory transitions (20kW+ curtailment telemetry, RPS -> contract market).
 """
 
 from typing import List, Dict, Any
 
 
+ASSUMPTION_CITATIONS: Dict[str, Dict[str, Any]] = {
+    "market_smp_jeju": {
+        "citation_id": "market_smp_jeju",
+        "title": "제주 계통한계가격(SMP) 기준 단가 (137원/kWh)",
+        "source_org": "전력거래소 (KPX) · 전력통계정보시스템 EPSIS",
+        "law_title": "전력시장운영규칙 · 제주 지역 SMP 정산 기준",
+        "official_url": "https://epsis.kpx.or.kr",
+        "summary": "제주 전력계통의 육지-해저연계선(HVDC) 및 발전원가 구조를 반영한 제주 기준 SMP 참고 단가(137원/kWh)입니다.",
+        "effective_from": "2025-01-01",
+        "revision_date": None,
+        "regulatory_status": "ACTIVE",
+        "last_verified_at": "2026-12-06",
+    },
+    "market_rec_spot": {
+        "citation_id": "market_rec_spot",
+        "title": "신재생에너지 공급인증서(REC) 현물 기준 단가 (73,000원/REC)",
+        "source_org": "한국에너지공단 · 전력거래소 (KPX)",
+        "law_title": "신에너지 및 재생에너지 개발·이용·보급 촉진법 (2026.09 개정, 2027.01.01 시행)",
+        "official_url": "https://www.kpx.or.kr",
+        "summary": "현행 현물시장 참고 단가(73,000원/REC) 기준이며, 2027년 1월 1일부터 RPS 폐지 및 정부 경쟁입찰 기반 장기 고정가격 계약시장으로 전환됩니다.",
+        "effective_from": "2025-01-01",
+        "revision_date": "2027-01-01",
+        "regulatory_status": "TRANSITION_2027",
+        "last_verified_at": "2026-12-06",
+    },
+    "physics_pvgis_horizon": {
+        "citation_id": "physics_pvgis_horizon",
+        "title": "제주 9개 권역 PVGIS TMY 기상 · DEM 지평선 음영 · 시스템 손실 14%",
+        "source_org": "유럽연합 공동연구센터(JRC) PVGIS · pvlib-python",
+        "law_title": "PVGIS 5.2 TMY + Perez 전치 모델 + Faiman 셀 온도 + PVWatts 14% 손실",
+        "official_url": "https://re.jrc.ec.europa.eu/pvg_tools/en/",
+        "summary": "착공 전 신규 부지 1차 사업성 산출을 위해 제주 9개 권역 표준기상년(TMY)과 방위각별 지형 음영, 인버터·배선·오염 손실 14%를 결정론적으로 반영합니다.",
+        "effective_from": "2024-01-01",
+        "revision_date": None,
+        "regulatory_status": "ACTIVE",
+        "last_verified_at": "2026-12-06",
+    },
+    "packing_winter_solstice": {
+        "citation_id": "packing_winter_solstice",
+        "title": "제주 동지 남중고도(33.11°) 음영 이격 및 625W 모듈 자동 배치",
+        "source_org": "국토교통부 · 제주특별자치도 연속지적도 (EPSG:5186)",
+        "law_title": "연속지적도(AL_D002_50) · 동지 남중시 음영 미간섭 이격 산정",
+        "official_url": "https://www.law.go.kr",
+        "summary": "제주 기준위도 33.45°의 동지 남중고도(33.11°) 그림자 길이에 점검 통로 0.35m를 더해 625W(1.134m × 2.278m) 모듈 열간격을 계산합니다.",
+        "effective_from": "2024-01-01",
+        "revision_date": None,
+        "regulatory_status": "ACTIVE",
+        "last_verified_at": "2026-12-06",
+    },
+}
+
+
 POLICY_DOCUMENTS: List[Dict[str, Any]] = [
     {
         "doc_id": "jeju_curtailment_90kw",
+        "citation_id": "jeju_curtailment_90kw",
         "category": "curtailment",
-        "title": "제주 90kW 이상 출력제어 및 원격감시·제어 설비 기준",
-        "source": "한전 제주본부 · 전력거래소 제주계통 운영 기준",
-        "effective_reference": "제주 지역 소규모 분산전원 계통연계 및 출력제어 적용 기준",
-        "tags": ["출력제어", "90kW", "원격제어", "가성비", "꽉채우기", "제주계통", "송배전"],
+        "title": "제주 원격감시·출력제어 설비 기준 (기존 90kW → 2027.01.01 신규 20kW 이상 확대)",
+        "source": "기후에너지환경부 · 한국전력공사 · 전력거래소",
+        "source_org": "기후에너지환경부 · 한국전력공사 · 전력거래소",
+        "law_title": "송·배전용 전기설비 이용규정 (2026.09 개정, 2027.01.01 시행)",
+        "official_url": "https://online.kepco.co.kr",
+        "effective_reference": "2026.09 개정 · 2027.01.01부터 사업용·전력거래용 20kW 이상 원격제어 의무 확대",
+        "effective_from": "2020-10-01",
+        "revision_date": "2027-01-01",
+        "regulatory_status": "TRANSITION_2027",
+        "last_verified_at": "2026-12-06",
+        "tags": ["출력제어", "90kW", "20kW", "원격제어", "LTE", "가성비", "꽉채우기", "제주계통", "송배전"],
         "jimok_targets": [],
         "min_kw": 0.0,
         "max_kw": 9999.0,
         "summary": (
-            "제주는 재생에너지 비중이 높아 계통 안정화를 위해 설비 용량 90kW를 넘는 발전소에 "
-            "원격 감시·제어 설비(RTU/제어장치) 설치 및 출력제어 대상 편입이 적용됩니다. "
-            "반면 90kW 미만(예: 87.5kW)으로 설계하면 출력제어 설비 추가 투자와 초기 제어 부담을 "
-            "피할 수 있는 구조적 이점이 있습니다."
+            "기존에는 90kW 이상 설비에만 원격감시·출력제어 장치가 의무였으나, 2026년 9월 개정된 "
+            "송·배전용 전기설비 이용규정에 따라 2027년 1월 1일 신규 계통신청분부터 사업용·전력거래용 "
+            "20kW 이상으로 의무 대상이 확대됩니다. 동시에 LTE 상용망 활용이 허용되어 단말 구축비는 "
+            "기존 약 460만 원에서 약 200만 원 내외(개통 약 10일)로 절감됩니다."
         ),
         "checklist_items": [
-            "설비용량 90kW 초과 시 원격 출력제어 설비·통신회선 유지비 발생 여부 확인",
-            "제주시·서귀포시 변전소 및 배전선로(D/L)별 연간 출력제어 빈도 사전 점검",
-            "사업성 검토 시 출력제어 0%가 아닌 5%~10% 손실 시나리오를 기본 보수 기준으로 반영",
+            "2027.01.01 이후 신규 계통·PPA 신청 시 20kW 이상도 LTE 원격제어 단말기(약 200만 원) 필수 반영 확인",
+            "100kW 이하 소규모 우대 구간 유지(87.5kW) vs 100kW 초과(수전설비·안전관리 증분) 비용 차이 비교",
+            "제주시·서귀포시 변전소 및 배전선로(D/L)별 연간 출력제어 빈도(5~10% 보수 기준) 사전 점검",
         ],
         "content": (
-            "제주 전력계통은 육지와 HVDC로 연계된 독립형 계통 특성상 봄·가을철 경부하 시간대에 "
-            "출력제어가 빈번히 발생합니다. 실무상 90kW 이상 사업용 태양광은 원격감시 및 출력제어 "
-            "장비(RTU 등) 연계 요건과 출력제어 참여 대상이 되므로, 필지 여유가 있더라도 90kW 미만으로 "
-            "실속 배치하는 전략(Strategy A)과 최대 배치(Strategy B)의 제어 손실·CAPEX 차이를 반드시 "
-            "비교해야 합니다."
+            "제주 전력계통은 HVDC 연계 독립계통 특성상 봄·가을 경부하 시간대 출력제어가 빈번합니다. "
+            "과거에는 90kW 미만 설계(87.5kW)로 원격제어 설비 자체를 회피할 수 있었으나, 2027년 1월 1일 시행 "
+            "개정 규정에 따라 20kW 이상 신규 사업용 설비는 모두 LTE 또는 e-WSN 기반 원격제어 단말기 설치 대상이 됩니다. "
+            "따라서 2027년 기준 Strategy A(87.5kW)의 핵심 실익은 원격제어 회피가 아니라 100kW 이하 소규모 우대 유지, "
+            "초기 자부담·안전관리비 절감, 유휴부지 확보에 있습니다."
         ),
     },
     {
         "doc_id": "jeju_re_bidding_market",
+        "citation_id": "jeju_re_bidding_market",
         "category": "power_market",
         "title": "제주 재생에너지 입찰제도 시범사업 (하루전·실시간 시장)",
         "source": "산업통상자원부 · 전력거래소 제주 전력시장 시범운영 지침",
+        "source_org": "산업통상자원부 · 전력거래소 (KPX)",
+        "law_title": "전력시장운영규칙 · 제주 재생에너지 입찰제도 운영기준",
+        "official_url": "https://www.kpx.or.kr",
         "effective_reference": "2024년 6월 시행 제주 재생에너지 입찰제도",
+        "effective_from": "2024-06-01",
+        "revision_date": None,
+        "regulatory_status": "ACTIVE",
+        "last_verified_at": "2026-12-06",
         "tags": ["전력거래", "입찰제도", "하루전시장", "실시간시장", "발전량예측", "인센티브", "제주"],
         "jimok_targets": [],
         "min_kw": 0.0,
         "max_kw": 9999.0,
         "summary": (
             "제주는 전국 최초로 재생에너지도 화력발전처럼 하루전·실시간 전력시장에 가격·물량을 입찰하는 "
-            "제도를 시범 운영 중입니다. 정확한 발전량 예측과 출력제어 대응 능력이 정산 수익과 직결됩니다."
+            "제도를 운영 중입니다. 정확한 발전량 예측과 출력제어 대응 능력이 정산 수익과 직결됩니다."
         ),
         "checklist_items": [
             "1MW 초과 단독 또는 VPP(소규모 전력중개) 집합자원을 통한 입찰 참여 구조 확인",
             "예측 오차율에 따른 임밸런스 페널티 및 급전가능자원 정산금 구조 검토",
-            "원격 제어(AGC/SCADA) 대응이 가능한 인버터·통신 사양 사전 반영",
+            "원격 제어(AGC/SCADA·LTE 단말) 대응이 가능한 인버터·통신 사양 사전 반영",
         ],
         "content": (
             "제주 재생에너지 입찰제도에서는 출력제어가 필요한 상황에서 자발적 감발 입찰 또는 급전지시 "
-            "이행 여부가 수익성에 영향을 줍니다. 소규모 발전소(90~300kW급)도 전력중개사업자(VPP)와 "
+            "이행 여부가 수익성에 영향을 줍니다. 소규모 발전소(20~300kW급)도 전력중개사업자(VPP)와 "
             "연계할 경우 예측제고 인센티브 및 입찰시장 참여 경로를 검토할 수 있습니다."
         ),
     },
     {
         "doc_id": "rps_rec_weight_tiers",
+        "citation_id": "rps_rec_weight_tiers",
         "category": "rps_rec",
-        "title": "RPS 신재생에너지 공급인증서(REC) 용량 구간별·지목별 가중치",
+        "title": "신재생에너지 공급인증서(REC) 용량 구간별·지목별 가중치 및 2027 계약시장 전환",
         "source": "산업통상자원부 고시 · 신재생에너지 공급의무화제도 관리 및 운영지침",
-        "effective_reference": "현행 일반부지 구간별 가중치 및 임야 0.5 기준",
+        "source_org": "산업통상자원부 · 한국에너지공단",
+        "law_title": "신재생에너지 공급의무화제도 관리 및 운영지침 · 2027 계약시장 개편",
+        "official_url": "https://www.knrec.or.kr",
+        "effective_reference": "현행 일반부지 구간별 가중치(≤100kW 1.2) 및 임야 0.5 · 2027.01 계약시장 승계",
+        "effective_from": "2021-07-01",
+        "revision_date": "2027-01-01",
+        "regulatory_status": "TRANSITION_2027",
+        "last_verified_at": "2026-12-06",
         "tags": ["REC", "가중치", "100kW", "구간별", "임야", "일반부지", "전", "답", "대"],
         "jimok_targets": ["전", "답", "과", "대", "잡", "임"],
         "min_kw": 0.0,
         "max_kw": 9999.0,
         "summary": (
-            "일반부지 태양광은 100kW 이하 구간에 REC 가중치 1.2, 100kW 초과~3,000kW 구간에 1.0이 "
-            "단계별 가중평균으로 적용됩니다. 반면 지목이 '임야(임)'인 부지는 용량과 무관하게 "
-            "REC 가중치 0.5가 적용되어 수익성이 크게 낮아집니다."
+            "현행 일반부지 태양광은 100kW 이하 1.2, 100kW 초과~3,000kW 1.0이 구간별 가중평균으로 적용되며, "
+            "임야(임)는 일괄 0.5가 적용됩니다. 2027년 1월 1일 RPS 폐지 이후에도 입지·용량별 차등 우대는 "
+            "장기 고정가격 계약시장 입찰 우대가격 체계로 승계·반영됩니다."
         ),
         "checklist_items": [
-            "100kW 초과 시 초과분에는 REC 가중치 1.0이 적용되므로 복합 가중치(1.0~1.2) 확인",
+            "100kW 초과 시 초과분 가중치 1.0 하락(복합 가중치 1.0~1.2) 및 수전설비 증분 확인",
             "지목이 '임야'인 경우 REC 0.5 적용으로 자부담·회수기간 급증 여부 반드시 검증",
-            "건축물(창고·축사 지붕 등) 위 설치 시 100kW 이하 등 요건 충족 시 가중치 1.5 검토 가능",
+            "2027년 계약시장 개편 후 100kW 이하 소규모 우대가격·별도 입찰군 공고 세부조건 확인",
         ],
         "content": (
-            "REC 가중치는 용량 구간별 누진(가중평균) 방식입니다. 예를 들어 일반부지 222.5kW 설비는 "
-            "처음 100kW에 1.2, 나머지 122.5kW에 1.0이 적용되어 전체 평균 가중치가 약 1.09가 됩니다. "
-            "따라서 90kW 미만(가중치 1.2 유지) 대비 kW당 REC 단가 메리트가 일부 희석됩니다. "
-            "임야 부지는 산림 훼손 억제 정책에 따라 가중치 0.5가 적용됩니다."
+            "현행 REC 가중치는 용량 구간별 누진(가중평균) 방식입니다. 예를 들어 일반부지 222.5kW 설비는 "
+            "처음 100kW에 1.2, 나머지 122.5kW에 1.0이 적용되어 평균 약 1.09가 됩니다. "
+            "따라서 100kW 이하(가중치 1.2 유지) 대비 kW당 단가 메리트가 일부 희석됩니다. "
+            "2027년 1월부터는 RPS가 폐지되어 계약시장 우대가격 체계로 전환되므로 최신 공고 기준을 확인해야 합니다."
         ),
     },
     {
         "doc_id": "power_trading_smp_rec_fixed",
+        "citation_id": "power_trading_smp_rec_fixed",
         "category": "power_market",
-        "title": "전력 판매 경로: 현물시장(SMP+REC) vs 장기고정가격계약(입찰)",
-        "source": "한국에너지공단 · 전력거래소 RPS 정산 실무 가이드",
-        "effective_reference": "소규모 한국형 FIT 일몰 이후 현물·고정계약 비교",
-        "tags": ["SMP", "REC", "현물시장", "고정가격계약", "경쟁입찰", "한국형FIT", "판매방식"],
+        "title": "전력 판매 경로 개편: 현물(SMP+REC) 참고 모델 vs 2027년 장기 고정가격 계약시장 전환",
+        "source": "산업통상자원부 · 한국에너지공단 · 전력거래소",
+        "source_org": "산업통상자원부 · 한국에너지공단 · 전력거래소",
+        "law_title": "신에너지 및 재생에너지 개발·이용·보급 촉진법 개정 (2026.09 공포, 2027.01.01 시행)",
+        "official_url": "https://www.law.go.kr",
+        "effective_reference": "2027.01.01 RPS 제도 폐지 및 정부 주도 경쟁입찰 장기 고정가격 계약시장 전환",
+        "effective_from": "2024-01-01",
+        "revision_date": "2027-01-01",
+        "regulatory_status": "TRANSITION_2027",
+        "last_verified_at": "2026-12-06",
+        "tags": ["SMP", "REC", "현물시장", "고정가격계약", "경쟁입찰", "RPS폐지", "계약시장", "판매방식"],
         "jimok_targets": [],
         "min_kw": 0.0,
         "max_kw": 9999.0,
         "summary": (
-            "기존 소규모 한국형 FIT 제도가 종료된 이후, 사업주는 변동성이 있지만 단가 상승 여력이 있는 "
-            "'현물시장(SMP+REC)'과 20년 고정 단가로 금융 PF·대출에 유리한 'RPS 고정가격계약 경쟁입찰' 중 선택합니다. "
-            "두 방식은 상호 배타적이며 중복 수취할 수 없습니다."
+            "2026년 9월 공포된 재생에너지법 개정에 따라 15년간 유지되던 RPS 제도가 2027년 1월 1일부터 폐지되고 "
+            "정부 경쟁입찰 기반의 '장기 고정가격 계약시장'으로 전면 전환됩니다. 현물(SMP+REC)과 고정계약 단가는 "
+            "상호 배타적이며 절대 중복 수취할 수 없습니다."
         ),
         "checklist_items": [
-            "현물(SMP+REC 변동) vs 20년 고정가격계약 경쟁입찰(연 2회 공고) 전략 결정",
-            "SMP와 REC 또는 고정계약 단가는 이중 합산되지 않음 확인",
-            "금융권 시설자금 대출 이용 시 고정가격계약 체결 조건 요구 여부 사전 확인",
+            "2027.01.01 시행 RPS 폐지에 따라 신규 발전소는 장기 고정가격 계약시장 경쟁입찰 참여 전략 수립",
+            "본 시뮬레이터의 현물(SMP+REC) 단가는 현행 시장 참고치이며 고정계약과 이중 합산되지 않음 확인",
+            "금융권 시설자금 대출 이용 시 장기 고정가격 계약 낙찰·상한가격 조건 사전 점검",
         ],
         "content": (
-            "본 시뮬레이터의 기본 계산은 제주 현물 기준 단가(SMP + REC 현물×가중치)를 적용합니다. "
-            "현물가격은 유가·전력수급에 따라 변동하므로 보수적 자금 계획을 세우려면 한국에너지공단 "
-            "고정가격계약 경쟁입찰 하한/낙찰 단가 수준과 비교해 보는 것이 안전합니다."
+            "본 시뮬레이터의 기본 수익 모델은 현행 제주 현물 기준 단가(SMP + REC 현물×가중치)를 사용해 "
+            "비교 기준을 제시합니다. 다만 2027년 1월 1일부터 신규 진입 사업은 기존 RPS 현물 판매가 아니라 "
+            "정부 주도의 경쟁입찰 장기 고정가격 계약시장으로 전환되므로, 실제 투자 결정 전 최신 입찰 상한가격 및 "
+            "우대가격 공고를 반드시 교차 확인해야 합니다."
         ),
     },
     {
         "doc_id": "land_category_permitting_farmland",
+        "citation_id": "land_category_permitting_farmland",
         "category": "permitting",
         "title": "지목 '전·답·과수원(농지)' 태양광 인허가 및 농지전용 절차",
         "source": "농지법 · 제주특별자치도 농지전용 및 개발행위허가 안내",
+        "source_org": "농림축산식품부 · 제주특별자치도",
+        "law_title": "농지법 제34조(농지전용허가) · 제주특별자치도 개발행위허가 지침",
+        "official_url": "https://www.law.go.kr",
         "effective_reference": "농지 타용도 일시사용 / 농지전용허가 및 농지보전부담금 기준",
+        "effective_from": "2024-01-01",
+        "revision_date": None,
+        "regulatory_status": "ACTIVE",
+        "last_verified_at": "2026-12-06",
         "tags": ["전", "답", "과", "농지", "농지전용허가", "농지보전부담금", "농업진흥지역", "영농형"],
         "jimok_targets": ["전", "답", "과"],
         "min_kw": 0.0,
@@ -143,10 +237,18 @@ POLICY_DOCUMENTS: List[Dict[str, Any]] = [
     },
     {
         "doc_id": "land_category_permitting_forest_and_dev",
+        "citation_id": "land_category_permitting_forest_and_dev",
         "category": "permitting",
         "title": "지목 '임야·대·잡종지' 개발행위허가 및 제주 계통연계·이격 사전 점검",
         "source": "산지관리법 · 제주특별자치도 개발행위허가 운영지침 · 한전 분산전원 계통연계 업무기준",
+        "source_org": "산림청 · 제주특별자치도 · 한국전력공사",
+        "law_title": "산지관리법 · 제주특별자치도 도시계획 조례 · 한전 분산전원 연계기준",
+        "official_url": "https://www.jeju.go.kr",
         "effective_reference": "제주도 지목별 허가·도로/주거 이격 및 변전소 잔여용량 확인 기준",
+        "effective_from": "2024-01-01",
+        "revision_date": None,
+        "regulatory_status": "ACTIVE",
+        "last_verified_at": "2026-12-06",
         "tags": ["임야", "임", "대", "잡종지", "산지전용", "개발행위허가", "계통연계", "한전", "변전소", "이격거리"],
         "jimok_targets": ["임", "대", "잡"],
         "min_kw": 0.0,
@@ -169,3 +271,4 @@ POLICY_DOCUMENTS: List[Dict[str, Any]] = [
         ),
     },
 ]
+

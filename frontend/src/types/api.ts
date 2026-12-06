@@ -191,6 +191,19 @@ export interface SSEAgentEvent {
   timestamp?: string;
 }
 
+export interface CitationEntry {
+  citation_id: string;
+  title: string;
+  source_org: string;
+  law_title?: string;
+  official_url?: string;
+  summary?: string;
+  effective_from?: string;
+  revision_date?: string | null;
+  regulatory_status?: 'ACTIVE' | 'TRANSITION_2027' | 'WEB_GROUNDED' | string;
+  last_verified_at?: string;
+}
+
 export interface AgentAnalyzeStreamRequest {
   scenario: 'scenario_a' | 'scenario_b';
   preset_id?: string;
@@ -206,6 +219,8 @@ export interface AgentAnalyzeStreamRequest {
   parcel_area_sqm?: number;
   idle_area_pct?: number;
   strategy_label?: string;
+  custom_lat?: number;
+  custom_lon?: number;
   target_date?: string;
   anomaly_threshold?: number;
 }

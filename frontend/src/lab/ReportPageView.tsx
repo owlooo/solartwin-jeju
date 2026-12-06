@@ -1,20 +1,23 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   CheckCircle2,
   ChevronDown,
   Copy,
+  ExternalLink,
   FileText,
+  Globe,
   Printer,
   RefreshCw,
   ShieldCheck,
   Sparkles,
-  Square,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Accordion } from '../components/common/Accordion';
-import { SSEAgentEvent } from '../types/api';
+import { CitationPopover } from '../components/common/CitationPopover';
+import { CitationEntry, SSEAgentEvent } from '../types/api';
 import { sqmToPyeong } from '../data/jejuConfig';
 import { SPRING_SMOOTH } from '../lib/motion';
 
@@ -35,7 +38,20 @@ interface ReportPageViewProps {
   onBackToSummary: () => void;
   onStop: () => void;
   onRetry: () => void;
+  onOpenValidationModal?: () => void;
 }
+
+const CHECK_NAME_KO: Record<string, string> = {
+  'Design State Presence': '물리 발전량 계산 완료',
+  'Deterministic DC Capacity Match': '모듈 수량 · 설비용량 일치',
+  'Financial State Presence': '출력제어별 수익 시나리오 생성',
+  'Curtailment Monotonicity': '출력제어율별 수익 감소 일관성',
+  'Policy RAG Grounding': '제주 정책 · 인허가 근거 확보',
+  'Readable Formatting Integrity': '보고서 가독성 형식 점검',
+  'Regulatory Freshness & Transition Check': '2027 법령 · 전력시장 시효 반영',
+  'Report Numeric Cross-Check': '본문 핵심 수치 · 엔진 결과 일치',
+  'Citation Integrity Check': '본문 인용 출처 무결성',
+};
 
 type ReportTab = 'all' | 'design' | 'business' | 'policy' | 'validation';
 type StageStatus = 'idle' | 'running' | 'done';
@@ -68,10 +84,34 @@ function sanitizeReadableText(raw: string): string {
     .replace(/\$([^$\n]{1,60})\$/g, '$1');
 }
 
-function renderInlineSpans(text: string): React.ReactNode[] {
+function stripInlineCitationsForCopy(raw: string, citationOrderMap: Record<string, number>): string {
+  return raw.replace(/\[\[cite:([a-zA-Z0-9_-]+)\]\]/g, (_m, cid) => {
+    const num = citationOrderMap[cid];
+    return num ? `[${num}]` : '';
+  });
+}
+
+function renderInlineSpans(
+  text: string,
+  citationsMap: Record<string, CitationEntry> = {},
+  citationOrderMap: Record<string, number> = {}
+): React.ReactNode[] {
   const clean = sanitizeReadableText(text);
-  const parts = clean.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  const parts = clean.split(/(\*\*[^*]+\*\*|`[^`]+`|\[\[cite:[a-zA-Z0-9_-]+\]\])/g);
   return parts.map((part, i) => {
+    if (part.startsWith('[[cite:') && part.endsWith(']]')) {
+      const cid = part.slice(7, -2);
+      const cite = citationsMap[cid];
+      if (!cite) return null;
+      return (
+        <CitationPopover
+          key={i}
+          citation={cite}
+          indexNumber={citationOrderMap[cid]}
+          variant="inline"
+        />
+      );
+    }
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
         <strong key={i} className="font-semibold text-[#111827]">
@@ -108,7 +148,11 @@ function splitTableCells(line: string): string[] {
   return trimmed.split('|').map((c) => c.trim());
 }
 
-function renderFormattedMarkdown(text: string): React.ReactNode {
+function renderFormattedMarkdown(
+  text: string,
+  citationsMap: Record<string, CitationEntry> = {},
+  citationOrderMap: Record<string, number> = {}
+): React.ReactNode {
   const lines = text.split('\n');
   const blocks: React.ReactNode[] = [];
   let i = 0;
@@ -150,7 +194,7 @@ function renderFormattedMarkdown(text: string): React.ReactNode {
                       hIdx > 0 ? 'text-right' : ''
                     }`}
                   >
-                    {renderInlineSpans(h)}
+                    {renderInlineSpans(h, citationsMap, citationOrderMap)}
                   </th>
                 ))}
               </tr>
@@ -165,7 +209,7 @@ function renderFormattedMarkdown(text: string): React.ReactNode {
                         cIdx > 0 ? 'text-right whitespace-nowrap' : 'font-medium text-[#111827]'
                       }`}
                     >
-                      {renderInlineSpans(r[cIdx] ?? '-')}
+                      {renderInlineSpans(r[cIdx] ?? '-', citationsMap, citationOrderMap)}
                     </td>
                   ))}
                 </tr>
@@ -189,7 +233,7 @@ function renderFormattedMarkdown(text: string): React.ReactNode {
           className="my-2 rounded-xl bg-amber-50/70 border-l-4 border-[#D97706] px-3.5 py-2.5 text-xs text-slate-700 leading-relaxed space-y-1 print-break-avoid"
         >
           {quoteLines.map((ql, qIdx) => (
-            <p key={qIdx}>{renderInlineSpans(ql)}</p>
+            <p key={qIdx}>{renderInlineSpans(ql, citationsMap, citationOrderMap)}</p>
           ))}
         </div>
       );
@@ -203,7 +247,7 @@ function renderFormattedMarkdown(text: string): React.ReactNode {
           key={`h-${i}`}
           className="pt-2 text-[13.5px] font-bold text-[#111827] tracking-tight"
         >
-          {renderInlineSpans(title)}
+          {renderInlineSpans(title, citationsMap, citationOrderMap)}
         </h4>
       );
       i++;
@@ -218,7 +262,7 @@ function renderFormattedMarkdown(text: string): React.ReactNode {
           className="flex items-start gap-2 pl-1 text-[13px] text-slate-700 leading-relaxed"
         >
           <span className="mt-[7px] h-1.5 w-1.5 rounded-full bg-[#D97706] shrink-0" />
-          <div className="flex-1">{renderInlineSpans(body)}</div>
+          <div className="flex-1">{renderInlineSpans(body, citationsMap, citationOrderMap)}</div>
         </div>
       );
       i++;
@@ -233,7 +277,7 @@ function renderFormattedMarkdown(text: string): React.ReactNode {
           className="flex items-start gap-2 pl-1 text-[13px] text-slate-700 leading-relaxed"
         >
           <span className="font-bold text-[#111827] tabular-nums shrink-0">{numMatch[1]}.</span>
-          <div className="flex-1">{renderInlineSpans(numMatch[2])}</div>
+          <div className="flex-1">{renderInlineSpans(numMatch[2], citationsMap, citationOrderMap)}</div>
         </div>
       );
       i++;
@@ -242,7 +286,7 @@ function renderFormattedMarkdown(text: string): React.ReactNode {
 
     blocks.push(
       <p key={`p-${i}`} className="text-[13px] text-slate-700 leading-relaxed">
-        {renderInlineSpans(line)}
+        {renderInlineSpans(line, citationsMap, citationOrderMap)}
       </p>
     );
     i++;
@@ -268,9 +312,11 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
   onBackToSummary,
   onStop,
   onRetry,
+  onOpenValidationModal,
 }) => {
   const [activeTab, setActiveTab] = useState<ReportTab>('all');
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
+  const [showValidationDetails, setShowValidationDetails] = useState<boolean>(false);
   const [showRawTools, setShowRawTools] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
 
@@ -278,17 +324,21 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
     let designResult: Record<string, any> | null = null;
     let businessResult: Record<string, any> | null = null;
     let policyResult: Record<string, any> | null = null;
+    let regulatoryVerification: Record<string, any> | null = null;
     let validationData: Record<string, any> | null = null;
     let finalMessages: string[] = [];
+    const citationsMap: Record<string, CitationEntry> = {};
 
     const designTexts: string[] = [];
     const businessTexts: string[] = [];
     const policyTexts: string[] = [];
+    const regulatoryTexts: string[] = [];
     const otherTexts: string[] = [];
 
     let designStarted = false;
     let businessStarted = false;
     let policyStarted = false;
+    let regulatoryStarted = false;
     let validatorStarted = false;
     let currentActivity = '멀티에이전트 워크플로우를 준비하고 있어요…';
 
@@ -302,9 +352,9 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
           currentActivity = '설계 에이전트가 제주 권역 일사·지형 음영을 계산하고 있어요…';
         } else if (step === 'validating') {
           validatorStarted = true;
-          currentActivity = '검증 노드가 수치 일치성과 정책 RAG 출처를 확인하고 있어요…';
+          currentActivity = '감사 노드가 수치 일치성·2027 시효·출처 무결성을 검증하고 있어요…';
         } else if (step === 'fallback_execution') {
-          currentActivity = '결정론적 계산 엔진과 정책 RAG를 실행하고 있어요…';
+          currentActivity = '결정론적 계산 엔진과 정책 RAG·시효 검증을 실행하고 있어요…';
         }
       }
 
@@ -317,7 +367,10 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
           currentActivity = '재무 에이전트가 0/5/10% 출력제어별 수익성을 분석하고 있어요…';
         } else if (ev.agent === 'policy_rag_agent' || toolName.includes('policy')) {
           policyStarted = true;
-          currentActivity = '정책 RAG 에이전트가 제주 출력제어·지목별 인허가 규정을 찾고 있어요…';
+          currentActivity = '정책 RAG 에이전트가 2027 개정 출력제어·계약시장·인허가 규정을 찾고 있어요…';
+        } else if (ev.agent === 'regulatory_verifier_agent') {
+          regulatoryStarted = true;
+          currentActivity = '현행성 검증 에이전트가 최신 법령·전력거래 기준을 교차검증하고 있어요…';
         }
       }
 
@@ -336,7 +389,27 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
           if (res) businessResult = res;
         } else if (ev.agent === 'policy_rag_agent' || toolName.includes('policy')) {
           policyStarted = true;
-          if (res) policyResult = res;
+          if (res) {
+            policyResult = res;
+            if (res.citations && typeof res.citations === 'object') {
+              Object.assign(citationsMap, res.citations);
+            }
+          }
+        } else if (
+          ev.agent === 'regulatory_verifier_agent' ||
+          toolName === 'verify_regulatory_freshness'
+        ) {
+          regulatoryStarted = true;
+          if (res) {
+            regulatoryVerification = res;
+            if (Array.isArray(res.grounded_sources)) {
+              for (const src of res.grounded_sources) {
+                if (src?.citation_id) {
+                  citationsMap[src.citation_id] = src;
+                }
+              }
+            }
+          }
         }
       }
 
@@ -351,6 +424,9 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
         } else if (ev.agent === 'policy_rag_agent') {
           policyStarted = true;
           policyTexts.push(txt);
+        } else if (ev.agent === 'regulatory_verifier_agent') {
+          regulatoryStarted = true;
+          regulatoryTexts.push(txt);
         } else {
           otherTexts.push(txt);
         }
@@ -366,12 +442,27 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
         if (Array.isArray(ev.payload?.messages)) {
           finalMessages = ev.payload.messages;
         }
+        const ss = ev.payload?.shared_state;
+        if (ss && typeof ss === 'object') {
+          if (ss.citations && typeof ss.citations === 'object') {
+            Object.assign(citationsMap, ss.citations);
+          }
+          if (ss.regulatory_verification && !regulatoryVerification) {
+            regulatoryVerification = ss.regulatory_verification;
+          }
+          if (ss.policy_result && !policyResult) {
+            policyResult = ss.policy_result;
+          }
+        }
       }
     }
 
     const designDone = Boolean(designResult && (designTexts.length > 0 || !agentRunning));
     const businessDone = Boolean(businessResult && (businessTexts.length > 0 || !agentRunning));
     const policyDone = Boolean(policyResult && (policyTexts.length > 0 || !agentRunning));
+    const regulatoryDone = Boolean(
+      regulatoryVerification || (regulatoryTexts.length > 0 && !agentRunning) || (!agentRunning && Boolean(validationData))
+    );
     const validatorDone = Boolean(validationData);
 
     const designStatus: StageStatus = designDone
@@ -389,6 +480,11 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
       : policyStarted || (Boolean(designResult) && agentRunning)
       ? 'running'
       : 'idle';
+    const regulatoryStatus: StageStatus = regulatoryDone
+      ? 'done'
+      : regulatoryStarted || (businessDone && policyDone && agentRunning)
+      ? 'running'
+      : 'idle';
     const validatorStatus: StageStatus = validatorDone
       ? 'done'
       : validatorStarted
@@ -399,29 +495,92 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
       ? policyResult.matched_documents
       : [];
 
+    for (const doc of matchedDocs) {
+      const cid = doc.citation_id || doc.doc_id;
+      if (cid && !citationsMap[cid]) {
+        citationsMap[cid] = {
+          citation_id: cid,
+          title: doc.title,
+          source_org: doc.source_org || doc.source,
+          law_title: doc.law_title || doc.effective_reference,
+          official_url: doc.official_url,
+          summary: doc.summary,
+          effective_from: doc.effective_from,
+          revision_date: doc.revision_date,
+          regulatory_status: doc.regulatory_status || 'ACTIVE',
+          last_verified_at: doc.last_verified_at,
+        };
+      }
+    }
+
     const combinedText =
       agentSummary ||
-      [...designTexts, ...businessTexts, ...policyTexts, ...otherTexts, ...finalMessages]
+      [
+        ...designTexts,
+        ...businessTexts,
+        ...policyTexts,
+        ...regulatoryTexts,
+        ...otherTexts,
+        ...finalMessages,
+      ]
         .filter(Boolean)
         .join('\n\n');
+
+    // Build deterministic citation numbering in order of appearance + grounded web sources
+    const citationOrderMap: Record<string, number> = {};
+    const orderedCitations: Array<{ index: number; entry: CitationEntry }> = [];
+    const registerCite = (cid: string) => {
+      if (!cid || !citationsMap[cid] || citationOrderMap[cid]) return;
+      const idx = orderedCitations.length + 1;
+      citationOrderMap[cid] = idx;
+      orderedCitations.push({ index: idx, entry: citationsMap[cid] });
+    };
+
+    const inlineMatches = combinedText.matchAll(/\[\[cite:([a-zA-Z0-9_-]+)\]\]/g);
+    for (const m of inlineMatches) {
+      registerCite(m[1]);
+    }
+    for (const doc of matchedDocs) {
+      registerCite(doc.citation_id || doc.doc_id);
+    }
+    for (const cid of Object.keys(citationsMap)) {
+      if (cid.startsWith('web_grounding_')) {
+        registerCite(cid);
+      }
+    }
+
+    const transitionWarnings: Array<Record<string, any>> = Array.isArray(
+      regulatoryVerification?.transition_warnings
+    )
+      ? regulatoryVerification.transition_warnings
+      : Array.isArray(policyResult?.transition_warnings)
+      ? policyResult.transition_warnings
+      : [];
 
     return {
       designResult,
       businessResult,
       policyResult,
+      regulatoryVerification,
       validationData,
       designTexts,
       businessTexts,
       policyTexts,
+      regulatoryTexts,
       otherTexts,
       finalMessages,
       matchedDocs,
+      citationsMap,
+      citationOrderMap,
+      orderedCitations,
+      transitionWarnings,
       combinedText,
       currentActivity,
       statuses: {
         design: designStatus,
         business: businessStatus,
         policy: policyStatus,
+        regulatory: regulatoryStatus,
         validation: validatorStatus,
       },
     };
@@ -442,7 +601,11 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
   const handleCopyReport = async () => {
     if (!parsed.combinedText) return;
     try {
-      await navigator.clipboard.writeText(parsed.combinedText);
+      const cleanText = stripInlineCitationsForCopy(
+        parsed.combinedText,
+        parsed.citationOrderMap
+      );
+      await navigator.clipboard.writeText(cleanText);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -463,9 +626,10 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
     parsed.statuses.design,
     parsed.statuses.business,
     parsed.statuses.policy,
+    parsed.statuses.regulatory,
     parsed.statuses.validation,
   ].filter((s) => s === 'done').length;
-  const progressPct = Math.round((doneStageCount / 4) * 100);
+  const progressPct = Math.round((doneStageCount / 5) * 100);
 
   const liveTrackerStages: Array<{
     key: string;
@@ -496,7 +660,7 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
     {
       key: 'policy',
       title: '3. 제주 정책 · 인허가 RAG (병렬)',
-      desc: '지목·설비용량별 제주 출력제어·전력거래·인허가 규정 검색',
+      desc: '지목·설비용량별 2027 출력제어·계약시장·인허가 규정 검색',
       status: parsed.statuses.policy,
       badge:
         parsed.matchedDocs.length > 0
@@ -504,9 +668,20 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
           : undefined,
     },
     {
+      key: 'regulatory',
+      title: '4. 현행 법령 · 전력거래 교차검증',
+      desc: '2027.01 시행 20kW 원격제어 확대 및 RPS 계약시장 전환 여부 실시간 검증',
+      status: parsed.statuses.regulatory,
+      badge: parsed.regulatoryVerification
+        ? parsed.regulatoryVerification.live_grounded
+          ? `실시간 웹 출처 ${parsed.regulatoryVerification.grounded_source_count}건 확인`
+          : `전환기 경고 ${parsed.transitionWarnings.length}건 확인`
+        : undefined,
+    },
+    {
       key: 'validation',
-      title: '4. 수치 무결성 · 출처 검증',
-      desc: '결정론적 계산 일치성 및 RAG 인용 출처 자동 검증',
+      title: '5. 수치 무결성 · 출처 감사',
+      desc: '결정론적 계산 일치성, 본문 수치 대조, 2027 시효 및 인용 키 자동 검증',
       status: parsed.statuses.validation,
       badge: parsed.validationData
         ? `${parsed.validationData.passed_checks}/${parsed.validationData.total_checks} 검증 통과`
@@ -540,7 +715,7 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
       {/* ================================================================= */}
       {agentRunning && (
         <div className="max-w-xl mx-auto py-8 space-y-6">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-start">
             <button
               type="button"
               onClick={onBackToDetail}
@@ -548,14 +723,6 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>상세 내역으로 (백그라운드에서 계속 진행)</span>
-            </button>
-            <button
-              type="button"
-              onClick={onStop}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 px-3 py-1.5 text-xs font-semibold transition-colors"
-            >
-              <Square className="h-3 w-3 fill-current" />
-              <span>분석 중단</span>
             </button>
           </div>
 
@@ -635,6 +802,16 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
                 </span>
               </div>
             ))}
+          </div>
+
+          <div className="pt-2 text-center">
+            <button
+              type="button"
+              onClick={onStop}
+              className="text-[11px] text-slate-400 hover:text-slate-600 underline underline-offset-2 transition-colors"
+            >
+              분석 취소하고 돌아가기
+            </button>
           </div>
         </div>
       )}
@@ -736,7 +913,15 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {parsed.designResult && (
                   <div className="rounded-xl border border-slate-200 bg-[#FAFAFA] px-3.5 py-2.5">
-                    <div className="text-[10px] text-slate-500">예상 연간 발전량</div>
+                    <div className="text-[10px] text-slate-500 flex items-center gap-1">
+                      <span>예상 연간 발전량</span>
+                      {parsed.citationsMap.physics_pvgis_horizon && (
+                        <CitationPopover
+                          citation={parsed.citationsMap.physics_pvgis_horizon}
+                          variant="info"
+                        />
+                      )}
+                    </div>
                     <div className="mt-0.5 text-sm font-bold text-[#111827] tabular-nums">
                       {Number(parsed.designResult.annual_generation_kwh || 0).toLocaleString()} kWh
                     </div>
@@ -748,14 +933,28 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
                 )}
                 {parsed.businessResult && (
                   <div className="rounded-xl border border-slate-200 bg-[#FAFAFA] px-3.5 py-2.5">
-                    <div className="text-[10px] text-slate-500">적용 REC 가중치</div>
+                    <div className="text-[10px] text-slate-500 flex items-center gap-1">
+                      <span>적용 REC 가중치</span>
+                      {parsed.citationsMap.market_rec_spot && (
+                        <CitationPopover
+                          citation={parsed.citationsMap.market_rec_spot}
+                          variant="info"
+                        />
+                      )}
+                    </div>
                     <div className="mt-0.5 text-sm font-bold text-[#111827] tabular-nums">
                       {parsed.businessResult.rec_weight ??
                         parsed.policyResult?.applicable_rec_weight ??
                         '-'}
                     </div>
-                    <div className="text-[10px] text-slate-500 tabular-nums">
-                      {parsed.businessResult.effective_unit_price_krw_per_kwh}원/kWh
+                    <div className="text-[10px] text-slate-500 tabular-nums flex items-center gap-1">
+                      <span>{parsed.businessResult.effective_unit_price_krw_per_kwh}원/kWh</span>
+                      {parsed.citationsMap.market_smp_jeju && (
+                        <CitationPopover
+                          citation={parsed.citationsMap.market_smp_jeju}
+                          variant="info"
+                        />
+                      )}
                     </div>
                   </div>
                 )}
@@ -783,6 +982,21 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* 2027 Regulatory Transition Alert Banner */}
+            {parsed.transitionWarnings.length > 0 && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/75 px-4 py-3 text-xs text-amber-950 space-y-1">
+                <div className="font-bold flex items-center gap-1.5 text-amber-900">
+                  <AlertTriangle className="h-3.5 w-3.5 text-[#D97706] shrink-0" />
+                  <span>2027년 1월 1일 시행 법령·전력시장 전환 주의사항</span>
+                </div>
+                <ul className="space-y-0.5 pl-5 list-disc text-[11px] text-amber-900/90 leading-snug">
+                  {parsed.transitionWarnings.map((w: any, wIdx: number) => (
+                    <li key={w.doc_id || wIdx}>{w.message}</li>
+                  ))}
+                </ul>
               </div>
             )}
           </div>
@@ -840,10 +1054,14 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
                   1. 설계 · 물리 발전량 검토
                 </span>
                 <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                  design_agent
+                  물리 설계
                 </span>
               </div>
-              {renderFormattedMarkdown(parsed.designTexts.join('\n\n'))}
+              {renderFormattedMarkdown(
+                parsed.designTexts.join('\n\n'),
+                parsed.citationsMap,
+                parsed.citationOrderMap
+              )}
             </div>
           )}
 
@@ -859,10 +1077,14 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
                   2. 사업성 · 출력제어 재무 검토
                 </span>
                 <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                  business_agent
+                  재무 분석
                 </span>
               </div>
-              {renderFormattedMarkdown(parsed.businessTexts.join('\n\n'))}
+              {renderFormattedMarkdown(
+                parsed.businessTexts.join('\n\n'),
+                parsed.citationsMap,
+                parsed.citationOrderMap
+              )}
             </div>
           )}
 
@@ -880,10 +1102,14 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
                       3. 제주 정책 · 전력거래 · 인허가 (RAG)
                     </span>
                     <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                      policy_rag_agent
+                      정책 · 인허가
                     </span>
                   </div>
-                  {renderFormattedMarkdown(parsed.policyTexts.join('\n\n'))}
+                  {renderFormattedMarkdown(
+                    parsed.policyTexts.join('\n\n'),
+                    parsed.citationsMap,
+                    parsed.citationOrderMap
+                  )}
                 </div>
               )}
 
@@ -965,58 +1191,163 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
             parsed.combinedText && (
               <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-6 space-y-3">
                 <span className="text-xs font-bold text-[#D97706]">AI 투자 검토 요약</span>
-                {renderFormattedMarkdown(parsed.combinedText)}
+                {renderFormattedMarkdown(
+                  parsed.combinedText,
+                  parsed.citationsMap,
+                  parsed.citationOrderMap
+                )}
               </div>
             )}
 
-          {/* 4. Deterministic Validation Matrix */}
-          {parsed.validationData && (
+          {/* 3-B. Regulatory Freshness Cross-Check Card */}
+          {(parsed.regulatoryTexts.length > 0 || parsed.regulatoryVerification) && (
             <div
-              className={`rounded-2xl bg-emerald-50/70 border border-emerald-200 p-5 text-xs text-emerald-950 space-y-3 print-break-avoid ${
-                activeTab === 'all' || activeTab === 'validation' ? '' : 'hidden print:block'
+              className={`rounded-2xl border border-blue-200/80 bg-blue-50/40 p-6 space-y-3 print-break-avoid ${
+                activeTab === 'all' || activeTab === 'policy' || activeTab === 'validation'
+                  ? ''
+                  : 'hidden print:block'
               }`}
             >
-              <div className="flex items-center justify-between font-semibold">
-                <span className="inline-flex items-center gap-1.5">
-                  <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                  Pydantic 수치 무결성 · 정책 근거 검증 ({parsed.validationData.passed_checks}/
-                  {parsed.validationData.total_checks})
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-200/60 pb-3">
+                <span className="text-sm font-bold text-[#111827] inline-flex items-center gap-1.5">
+                  <Globe className="h-4 w-4 text-blue-600" />
+                  현행 법령 · 전력거래 시효 교차검증
                 </span>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                    validationPassed
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-red-100 text-red-700'
-                  }`}
-                >
-                  {parsed.validationData.status || (validationPassed ? 'PASSED' : 'CHECK')}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                      parsed.regulatoryVerification?.live_grounded
+                        ? 'bg-blue-100 text-blue-800'
+                        : 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {parsed.regulatoryVerification?.live_grounded
+                      ? `실시간 웹 그라운딩 (${parsed.regulatoryVerification.grounded_source_count}건)`
+                      : '메타데이터 결정론적 검증'}
+                  </span>
+                  {parsed.regulatoryVerification?.verified_at && (
+                    <span className="text-[10px] text-slate-500 tabular-nums">
+                      기준일 {parsed.regulatoryVerification.verified_at}
+                    </span>
+                  )}
+                </div>
               </div>
 
-              {Array.isArray(parsed.validationData.details) && (
-                <div className="divide-y divide-emerald-200/60 rounded-xl bg-white/95 border border-emerald-200/70 px-3.5">
-                  {parsed.validationData.details.map((chk: any, idx: number) => (
-                    <div
-                      key={idx}
-                      className="py-2.5 flex items-start justify-between gap-2 text-[11px]"
-                    >
-                      <div className="space-y-0.5">
-                        <div className="font-semibold text-[#111827]">{chk.check_name}</div>
-                        <div className="text-slate-500">{chk.detail}</div>
-                      </div>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold shrink-0 ${
-                          chk.passed
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-red-100 text-red-700'
-                        }`}
-                      >
-                        {chk.passed ? 'PASS' : 'FAIL'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+              {parsed.regulatoryTexts.length > 0 ? (
+                renderFormattedMarkdown(
+                  parsed.regulatoryTexts.join('\n\n'),
+                  parsed.citationsMap,
+                  parsed.citationOrderMap
+                )
+              ) : (
+                <p className="text-[13px] text-slate-700 leading-relaxed">
+                  {parsed.regulatoryVerification?.summary}
+                </p>
               )}
+
+              {Array.isArray(parsed.regulatoryVerification?.grounded_sources) &&
+                parsed.regulatoryVerification.grounded_sources.length > 0 && (
+                  <div className="pt-2 border-t border-blue-200/50 space-y-1.5">
+                    <div className="text-[11px] font-semibold text-slate-600">
+                      실시간 검색으로 확인된 외부 출처
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {parsed.regulatoryVerification.grounded_sources.map((src: any) => (
+                        <a
+                          key={src.citation_id}
+                          href={src.official_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-medium text-blue-800 hover:bg-blue-50"
+                        >
+                          <span className="max-w-[200px] truncate">{src.title}</span>
+                          <ExternalLink className="h-3 w-3 shrink-0" />
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+            </div>
+          )}
+
+          {/* 4. Collapsible Validation Audit Summary (Auto-expanded in Validation tab or on failure) */}
+          {parsed.validationData && (() => {
+            const isValidationExpanded =
+              showValidationDetails || activeTab === 'validation' || validationPassed === false;
+            return (
+              <div
+                className={`space-y-2 print:hidden ${
+                  activeTab === 'all' || activeTab === 'validation' ? '' : 'hidden'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setShowValidationDetails((prev) => !prev)}
+                  className="w-full flex items-center justify-between rounded-xl border border-emerald-200/80 bg-emerald-50/50 hover:bg-emerald-50/80 px-4 py-3 text-xs font-semibold text-emerald-950 transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+                    <span>수치 일치성 · 법령 출처 자동 검증</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                        validationPassed
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-red-100 text-red-700'
+                      }`}
+                    >
+                      {parsed.validationData.passed_checks}/{parsed.validationData.total_checks} 통과
+                    </span>
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 text-emerald-700 transition-transform ${
+                      isValidationExpanded ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {isValidationExpanded && Array.isArray(parsed.validationData.details) && (
+                  <div className="divide-y divide-slate-100 rounded-xl bg-white border border-slate-200 px-4">
+                    {parsed.validationData.details.map((chk: any, idx: number) => (
+                      <div
+                        key={idx}
+                        className="py-2.5 flex items-start justify-between gap-2 text-[11px]"
+                      >
+                        <div className="space-y-0.5">
+                          <div className="font-semibold text-[#111827]">
+                            {CHECK_NAME_KO[chk.check_name] || chk.check_name}
+                          </div>
+                          <div className="text-slate-500">{chk.detail}</div>
+                        </div>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold shrink-0 ${
+                            chk.passed
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-red-100 text-red-700'
+                          }`}
+                        >
+                          {chk.passed ? '통과' : '확인'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Validation Tab Only: Link to Empirical PVDAQ Model Benchmark Modal */}
+          {onOpenValidationModal && activeTab === 'validation' && (
+            <div className="rounded-xl border border-slate-200 bg-[#FAFAFA] px-4 py-3 flex flex-wrap items-center justify-between gap-2 print:hidden">
+              <span className="text-xs text-slate-600">
+                시뮬레이터 물리 모델과 운영 단계 AI 예측 모델의 실측 검증 내역을 확인할 수 있어요.
+              </span>
+              <button
+                type="button"
+                onClick={onOpenValidationModal}
+                className="text-xs font-semibold text-[#111827] hover:text-[#D97706] underline underline-offset-2 transition-colors"
+              >
+                예측 모델 검증 근거 (PVDAQ 2107 · 4개 모델 비교)
+              </button>
             </div>
           )}
 
@@ -1066,6 +1397,27 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
                   })}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Print-only A4 Citation Footnotes */}
+          {parsed.orderedCitations.length > 0 && (
+            <div className="hidden print:block rounded-2xl border border-slate-200 bg-white p-5 space-y-2 print-break-avoid">
+              <h4 className="text-xs font-bold text-[#111827] border-b border-slate-200 pb-1.5">
+                참고 출처 및 법령 기준 (A4 인쇄용 각주)
+              </h4>
+              <ol className="space-y-1 text-[10px] text-slate-600 leading-snug">
+                {parsed.orderedCitations.map(({ index, entry }) => (
+                  <li key={entry.citation_id}>
+                    <span className="font-bold text-[#111827]">[{index}]</span>{' '}
+                    <span className="font-semibold text-[#111827]">{entry.title}</span> ·{' '}
+                    {entry.source_org}
+                    {entry.law_title ? ` (${entry.law_title})` : ''}
+                    {entry.last_verified_at ? ` · 확인일 ${entry.last_verified_at}` : ''}
+                    {entry.official_url ? ` · ${entry.official_url}` : ''}
+                  </li>
+                ))}
+              </ol>
             </div>
           )}
         </>

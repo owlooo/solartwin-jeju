@@ -159,6 +159,27 @@ export const ValidationReportView: React.FC<ValidationReportViewProps> = ({ onBa
         </p>
       </div>
 
+      {/* 2-Stage Lifecycle Architecture Narrative */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-3 shadow-sm">
+        <div className="text-xs font-bold text-[#111827]">
+          왜 메인 시뮬레이터는 물리 모델(pvlib)을 쓰고, 여기서는 XGBoost를 검증할까요? (2단계 라이프사이클)
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs leading-relaxed">
+          <div className="rounded-xl bg-[#F8FAFC] border border-slate-200/80 p-3.5 space-y-1">
+            <div className="font-bold text-[#111827]">Stage 1 · 착공 전 신규 부지 (현재 메인 화면)</div>
+            <p className="text-slate-600">
+              예비 투자 단계에서는 과거 실측 발전 이력이 존재하지 않으므로, 제주 9개 권역 표준기상년(PVGIS TMY)·지형 음영(DEM)·14% 시스템 손실을 반영한 결정론적 물리 모델(<code className="font-mono text-[11px]">pvlib</code>)로 보수적인 1차 사업성을 산출합니다.
+            </p>
+          </div>
+          <div className="rounded-xl bg-emerald-50/60 border border-emerald-200/80 p-3.5 space-y-1">
+            <div className="font-bold text-emerald-950">Stage 2 · 준공 후 운영 고도화 (Scenario B 파이프라인)</div>
+            <p className="text-emerald-900">
+              발전소 준공 이후 15분 단위 실측 데이터가 누적되면 <code className="font-mono text-[11px]">BQML XGBoost</code> 및 누적 학습으로 전환해 인버터 클리핑과 현장 패턴을 학습함으로써 예측 오차를 물리 단독 대비 절반 이하(NRMSE 35.05% → 16.56%)로 낮출 수 있음을 아래 블라인드 테스트로 입증했습니다.
+            </p>
+          </div>
+        </div>
+      </div>
+
       {/* Key Findings: Two Clean White Research Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {/* Best Model Card */}

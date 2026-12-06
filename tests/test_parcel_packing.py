@@ -66,15 +66,18 @@ def test_irregular_polygon_packing_and_strategy_a_cap():
     strat_b = res["strategy_b"]
     assert strat_a is not None and strat_b is not None
 
-    # Strategy A capped strictly at 140 modules (87.5 kW DC < 90 kW)
+    # Strategy A capped strictly at 140 modules (87.5 kW DC <= 100 kW small-scale preferred tier)
     assert strat_a["module_count"] == STRATEGY_A_MAX_MODULES
     assert strat_a["dc_capacity_kw"] == 87.5
-    assert strat_a["includes_curtailment_equipment"] is False
+    # 2027.01+: >= 20 kW includes ~2M KRW LTE curtailment telemetry terminal
+    assert strat_a["includes_curtailment_equipment"] is True
+    assert strat_a["exceeds_100kw_tier"] is False
 
-    # Strategy B packs significantly more than 140 modules
+    # Strategy B packs significantly more than 140 modules (> 100 kW tier surcharge)
     assert strat_b["module_count"] > STRATEGY_A_MAX_MODULES
-    assert strat_b["dc_capacity_kw"] > 90.0
+    assert strat_b["dc_capacity_kw"] > 100.0
     assert strat_b["includes_curtailment_equipment"] is True
+    assert strat_b["exceeds_100kw_tier"] is True
 
     # Strategy A leaves strictly more idle land than Strategy B
     assert strat_a["idle_area_sqm"] > strat_b["idle_area_sqm"]
@@ -126,15 +129,24 @@ def test_small_parcel_under_90kw_flag():
 
 
 def test_tiered_realistic_solar_costs():
-    """Verify fixed overhead for small parcels and 90kW curtailment surcharge differentiation."""
+    """Verify fixed overhead, 20kW+ 2027 LTE telemetry, and >100kW grid/safety surcharge differentiation."""
+    c_tiny = estimate_realistic_solar_costs(15.0)
     c_small = estimate_realistic_solar_costs(30.0)
     c_87 = estimate_realistic_solar_costs(87.5)
     c_150 = estimate_realistic_solar_costs(150.0)
 
-    # Small parcel has higher unit CAPEX per kW due to fixed connection/permit overhead
+    # < 20 kW exempt from 2027 remote control terminal; >= 20 kW includes 2M KRW LTE terminal
+    assert c_tiny["includes_curtailment_equipment"] is False
+    assert c_tiny["curtailment_equipment_capex_krw"] == 0.0
+    assert c_small["includes_curtailment_equipment"] is True
+    assert c_small["curtailment_equipment_capex_krw"] == 2_000_000.0
     assert c_small["capex_per_kw_krw"] > c_87["capex_per_kw_krw"]
-    assert c_87["includes_curtailment_equipment"] is False
-    assert c_150["includes_curtailment_equipment"] is True
+
+    # <= 100 kW has no substation/safety surcharge; > 100 kW triggers surcharge + higher OPEX
+    assert c_87["exceeds_100kw_tier"] is False
+    assert c_87["grid_safety_surcharge_krw"] == 0.0
+    assert c_150["exceeds_100kw_tier"] is True
+    assert c_150["grid_safety_surcharge_krw"] > 0.0
     assert c_150["capex_krw"] > c_87["capex_krw"]
     assert c_150["annual_opex_krw"] > c_87["annual_opex_krw"]
 

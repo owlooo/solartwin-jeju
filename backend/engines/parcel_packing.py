@@ -115,10 +115,10 @@ def compute_row_pitch_m(tilt_deg: float) -> Dict[str, float]:
 
 def estimate_realistic_solar_costs(dc_kw: float) -> Dict[str, Any]:
     """
-    Estimates realistic tiered CAPEX and annual OPEX for Jeju solar installations:
+    Estimates realistic tiered CAPEX and annual OPEX for Jeju solar installations (2027-aligned):
     - Fixed grid-connection & permitting base cost (prevents overstating tiny parcel returns)
-    - Economies of scale on EPC unit cost for larger arrays
-    - > 90 kW threshold: reflects Jeju curtailment telemetry/control equipment & safety O&M overhead
+    - Remote telemetry/curtailment terminal (2027.01+ mandatory for >= 20 kW via LTE commercial network, ~2M KRW)
+    - <= 100 kW small-scale preferred tier vs > 100 kW substation/transformer & electrical safety manager overhead
     """
     if dc_kw <= 0:
         return {
@@ -127,29 +127,40 @@ def estimate_realistic_solar_costs(dc_kw: float) -> Dict[str, Any]:
             "capex_per_kw_krw": 0.0,
             "tier": "none",
             "includes_curtailment_equipment": False,
+            "curtailment_equipment_capex_krw": 0.0,
+            "grid_safety_surcharge_krw": 0.0,
+            "exceeds_100kw_tier": False,
         }
 
     base_fixed_capex = 12_000_000.0
-    if dc_kw <= 90.0:
-        unit_epc = 1_180_000.0
-        curtailment_equip_capex = 0.0
-        annual_opex = 600_000.0 + dc_kw * 14_500.0
-        tier = "under_90kw_regulation_safe"
-        has_curt_equip = False
-    elif dc_kw <= 200.0:
-        unit_epc = 1_120_000.0
-        curtailment_equip_capex = 18_000_000.0
-        annual_opex = 1_500_000.0 + dc_kw * 15_500.0
-        tier = "mid_scale_90_to_200kw"
+    # 2027.01+ revised Grid Connection Rule: >= 20 kW commercial solar requires LTE telemetry/control (~2M KRW)
+    if dc_kw >= 20.0:
+        curtailment_equip_capex = 2_000_000.0
         has_curt_equip = True
     else:
-        unit_epc = 1_060_000.0
-        curtailment_equip_capex = 22_000_000.0
-        annual_opex = 1_800_000.0 + dc_kw * 15_000.0
-        tier = "large_scale_over_200kw"
-        has_curt_equip = True
+        curtailment_equip_capex = 0.0
+        has_curt_equip = False
 
-    capex_krw = round(base_fixed_capex + dc_kw * unit_epc + curtailment_equip_capex, -4)
+    if dc_kw <= 100.0:
+        unit_epc = 1_180_000.0
+        grid_safety_surcharge = 0.0
+        annual_opex = 600_000.0 + dc_kw * 14_500.0
+        tier = "under_100kw_small_preferred"
+        exceeds_100kw = False
+    elif dc_kw <= 200.0:
+        unit_epc = 1_120_000.0
+        grid_safety_surcharge = 14_000_000.0
+        annual_opex = 1_600_000.0 + dc_kw * 15_500.0
+        tier = "mid_scale_100_to_200kw"
+        exceeds_100kw = True
+    else:
+        unit_epc = 1_060_000.0
+        grid_safety_surcharge = 20_000_000.0
+        annual_opex = 2_000_000.0 + dc_kw * 15_000.0
+        tier = "large_scale_over_200kw"
+        exceeds_100kw = True
+
+    capex_krw = round(base_fixed_capex + dc_kw * unit_epc + curtailment_equip_capex + grid_safety_surcharge, -4)
     annual_opex_krw = round(annual_opex, -4)
 
     return {
@@ -158,6 +169,9 @@ def estimate_realistic_solar_costs(dc_kw: float) -> Dict[str, Any]:
         "capex_per_kw_krw": round(capex_krw / dc_kw),
         "tier": tier,
         "includes_curtailment_equipment": has_curt_equip,
+        "curtailment_equipment_capex_krw": float(curtailment_equip_capex),
+        "grid_safety_surcharge_krw": float(grid_safety_surcharge),
+        "exceeds_100kw_tier": exceeds_100kw,
     }
 
 
@@ -207,6 +221,9 @@ def _build_strategy_summary(
         "capex_per_kw_krw": costs["capex_per_kw_krw"],
         "cost_tier": costs["tier"],
         "includes_curtailment_equipment": costs["includes_curtailment_equipment"],
+        "curtailment_equipment_capex_krw": costs["curtailment_equipment_capex_krw"],
+        "grid_safety_surcharge_krw": costs["grid_safety_surcharge_krw"],
+        "exceeds_100kw_tier": costs["exceeds_100kw_tier"],
         "modules_geojson": _rects_to_geojson_4326(rects_5186),
     }
 

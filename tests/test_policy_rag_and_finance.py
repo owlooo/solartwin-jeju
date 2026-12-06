@@ -72,25 +72,33 @@ def test_cash_flow_returns_cumulative_net_profit_distinct_from_npv():
 
 def test_policy_rag_retrieval_by_jimok_and_capacity():
     res_farm_large = search_jeju_solar_policy_rag_tool(
-        query="전력거래 출력제어 REC 가중치 인허가",
+        query="전력거래 출력제어 20kW 계약시장 REC 가중치 인허가",
         jimok="전",
         dc_capacity_kw=222.5,
         parcel_address="제주특별자치도 제주시 조천읍 교래리 443",
     )
     assert res_farm_large["requires_curtailment_control"] is True
+    assert res_farm_large["requires_curtailment_control_legacy_90kw"] is True
+    assert res_farm_large["exceeds_100kw_small_tier"] is True
     assert res_farm_large["applicable_rec_weight"] == pytest.approx(1.0899, abs=1e-4)
     doc_ids = {d["doc_id"] for d in res_farm_large["matched_documents"]}
     assert "jeju_curtailment_90kw" in doc_ids
     assert "rps_rec_weight_tiers" in doc_ids
     assert "land_category_permitting_farmland" in doc_ids
-    assert all(d.get("source") for d in res_farm_large["matched_documents"])
+    assert all(d.get("source") and d.get("official_url") for d in res_farm_large["matched_documents"])
+    assert len(res_farm_large["transition_warnings"]) >= 1
+    assert "market_smp_jeju" in res_farm_large["citations"]
+    assert "jeju_curtailment_90kw" in res_farm_large["citations"]
 
+    # 87.5 kW is below legacy 90kW & 100kW small tier, but >= 20kW under 2027-01-01 telemetry rule
     res_forest_small = search_jeju_solar_policy_rag_tool(
-        query="인허가 산지 개발행위",
+        query="인허가 산지 개발행위 출력제어",
         jimok="임",
         dc_capacity_kw=87.5,
     )
-    assert res_forest_small["requires_curtailment_control"] is False
+    assert res_forest_small["requires_curtailment_control"] is True
+    assert res_forest_small["requires_curtailment_control_legacy_90kw"] is False
+    assert res_forest_small["exceeds_100kw_small_tier"] is False
     assert res_forest_small["applicable_rec_weight"] == 0.5
     forest_ids = [d["doc_id"] for d in res_forest_small["matched_documents"]]
     assert "land_category_permitting_forest_and_dev" in forest_ids
@@ -98,37 +106,105 @@ def test_policy_rag_retrieval_by_jimok_and_capacity():
 
 def test_validator_and_parallel_scenario_a_graph():
     workflow = build_scenario_workflow("scenario_a", create_gemini_model())
-    assert len(workflow.sub_agents) == 2
+    assert len(workflow.sub_agents) == 3
     assert workflow.sub_agents[0].name == "design_agent"
     assert len(workflow.sub_agents[1].sub_agents) == 2
+    assert workflow.sub_agents[2].name == "regulatory_verifier_agent"
 
     policy_res = search_jeju_solar_policy_rag_tool(
-        query="제주 태양광 출력제어 인허가",
+        query="제주 태양광 출력제어 인허가 계약시장",
         jimok="전",
         dc_capacity_kw=87.5,
     )
+    valid_state = {
+        "design_result": {
+            "module_count": 140,
+            "module_watt": 625.0,
+            "system_dc_kw": 87.5,
+            "annual_generation_kwh": 116_000.0,
+        },
+        "financial_result": {
+            "scenarios": [
+                {"npv_krw": 160_000_000},
+                {"npv_krw": 145_000_000},
+                {"npv_krw": 130_000_000},
+            ]
+        },
+        "policy_result": policy_res,
+        "citations": policy_res["citations"],
+        "regulatory_verification": {
+            "status": "DETERMINISTIC_VERIFIED",
+            "transition_warnings": policy_res["transition_warnings"],
+        },
+    }
     report = validate_agent_execution(
         scenario="scenario_a",
-        shared_state={
-            "design_result": {
-                "module_count": 140,
-                "module_watt": 625.0,
-                "system_dc_kw": 87.5,
-                "annual_generation_kwh": 116_000.0,
-            },
-            "financial_result": {
-                "scenarios": [
-                    {"npv_krw": 160_000_000},
-                    {"npv_krw": 145_000_000},
-                    {"npv_krw": 130_000_000},
-                ]
-            },
-            "policy_result": policy_res,
-        },
-        agent_texts=["Jeju investment & policy briefing verified."],
+        shared_state=valid_state,
+        agent_texts=[
+            "설비 규모 DC 87.5 kW이며 예상 연간 발전량 116,000 kWh입니다 [[cite:jeju_curtailment_90kw]]."
+        ],
+        require_policy_rag=True,
     )
     assert report.is_valid
+    assert report.total_checks == 9
     assert any(c.check_name == "Policy RAG Grounding" and c.passed for c in report.details)
+    assert any(c.check_name == "Regulatory Freshness & Transition Check" and c.passed for c in report.details)
+    assert any(c.check_name == "Report Numeric Cross-Check" and c.passed for c in report.details)
+    assert any(c.check_name == "Citation Integrity Check" and c.passed for c in report.details)
+
+    # Numeric mismatch in text must fail Report Numeric Cross-Check
+    bad_num_report = validate_agent_execution(
+        scenario="scenario_a",
+        shared_state=valid_state,
+        agent_texts=["예상 연간 발전량 999,000 kWh입니다."],
+        require_policy_rag=True,
+    )
+    assert not bad_num_report.is_valid
+    assert any(c.check_name == "Report Numeric Cross-Check" and not c.passed for c in bad_num_report.details)
+
+    # Unregistered [[cite:...]] key must fail Citation Integrity Check
+    bad_cite_report = validate_agent_execution(
+        scenario="scenario_a",
+        shared_state=valid_state,
+        agent_texts=["근거 문서 [[cite:non_existent_fake_source]] 참고."],
+        require_policy_rag=True,
+    )
+    assert not bad_cite_report.is_valid
+    assert any(c.check_name == "Citation Integrity Check" and not c.passed for c in bad_cite_report.details)
+
+
+def test_design_tool_matches_parcel_centroid_coordinates():
+    from backend.main import _run_simulation_core
+    from backend.tools.solar_tools import simulate_jeju_design_tool
+
+    # Arbitrary parcel centroid near Seogwipo (distinct from station center 33.2541, 126.5601)
+    custom_lat, custom_lon = 33.2715, 126.5284
+    tool_res = simulate_jeju_design_tool(
+        preset_id="jeju_seogwipo",
+        tilt_deg=25.0,
+        azimuth_deg=180.0,
+        module_count=140,
+        module_watt=625.0,
+        inverter_ac_kw=87.5,
+        custom_lat=custom_lat,
+        custom_lon=custom_lon,
+    )
+    core_res = _run_simulation_core(
+        preset_id="jeju_seogwipo",
+        site_name="서귀포 테스트 필지",
+        lat=custom_lat,
+        lon=custom_lon,
+        weather_preset_id="jeju_seogwipo",
+        tilt_deg=25.0,
+        azimuth_deg=180.0,
+        module_count=140,
+        module_watt=625.0,
+        inverter_ac_kw=87.5,
+        capex_krw=117_250_000.0,
+        annual_opex_krw=1_870_000.0,
+    )
+    assert tool_res["coordinate_source"] == "parcel_centroid"
+    assert tool_res["annual_generation_kwh"] == core_res.annual_generation_kwh
 
 
 def test_nine_jeju_weather_zones_and_terrain_horizon_shading():

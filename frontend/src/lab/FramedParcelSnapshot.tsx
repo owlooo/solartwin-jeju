@@ -123,7 +123,7 @@ const SnapshotCanvas: React.FC<SnapshotCanvasProps> = ({
 
     const tiles = L.tileLayer(ARCGIS_SATELLITE_URL, {
       maxZoom: 21,
-      maxNativeZoom: 19,
+      maxNativeZoom: 18,
     }).addTo(map);
 
     const baseGroup = L.layerGroup().addTo(map);
@@ -227,16 +227,16 @@ const SnapshotCanvas: React.FC<SnapshotCanvasProps> = ({
 
   useEffect(() => {
     if (!tileLayerRef.current) return;
-    const showTiles = mode === 'cadastral' || surfaceStyle === 'satellite';
+    const showTiles = surfaceStyle === 'satellite';
     tileLayerRef.current.setOpacity(showTiles ? 1 : 0);
-  }, [mode, surfaceStyle]);
+  }, [surfaceStyle]);
 
   useEffect(() => {
     const baseGroup = baseGroupRef.current;
     if (!baseGroup) return;
 
     baseGroup.clearLayers();
-    const isDrafting = mode === 'blueprint' && surfaceStyle === 'drafting';
+    const isDrafting = surfaceStyle === 'drafting';
 
     if (hasGeoCoordinates(packResult.parcel_geojson)) {
       if (!isDrafting) {
@@ -362,7 +362,7 @@ const SnapshotCanvas: React.FC<SnapshotCanvasProps> = ({
     };
   }, [mode, activePacking, animateWave]);
 
-  const isDrafting = mode === 'blueprint' && surfaceStyle === 'drafting';
+  const isDrafting = surfaceStyle === 'drafting';
 
   return (
     <div
@@ -417,10 +417,10 @@ export const FramedParcelSnapshot: React.FC<FramedParcelSnapshotProps> = ({
   const strategyLabel = packResult.is_under_90kw_parcel
     ? '최적 배치'
     : selectedStrategy === 'strategy_a'
-    ? '가성비 실속형'
-    : '땅 꽉 채우기';
+    ? '소규모 효율형'
+    : '최대 수익형';
   const showCadSheet = Boolean(showTitleBlock && mode === 'blueprint' && activePacking);
-  const isDrafting = mode === 'blueprint' && surfaceStyle === 'drafting';
+  const isDrafting = surfaceStyle === 'drafting';
 
   const renderCadOverlays = (currentScale: ScaleMetrics) => {
     if (!showCadSheet || !activePacking) return null;
@@ -598,43 +598,44 @@ export const FramedParcelSnapshot: React.FC<FramedParcelSnapshotProps> = ({
 
           {renderCadOverlays(scaleInfo)}
 
-          {/* Top-right Controls (Surface toggle only in blueprint; Expand in both) */}
+          {/* Top-right Controls (Surface toggle & Expand unified across cadastral and blueprint) */}
           <div
             className={`absolute z-[400] flex items-center gap-1.5 ${
               showTitleBlock ? 'top-4 right-4' : 'top-3 right-3'
             }`}
           >
-            {mode === 'blueprint' && (
-              <div className="inline-flex p-0.5 rounded-lg bg-white border border-slate-300 shadow-sm text-[11px] font-semibold">
-                {(
-                  [
-                    { id: 'satellite' as const, label: '위성 가도면' },
-                    { id: 'drafting' as const, label: '도면 보기' },
-                  ] as const
-                ).map((tab) => {
-                  const active = surfaceStyle === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setSurfaceStyle(tab.id)}
-                      className={`relative px-2.5 py-1 rounded-md transition-colors ${
-                        active ? 'text-white' : 'text-slate-600 hover:text-[#111827]'
-                      }`}
-                    >
-                      {active && (
-                        <motion.div
-                          layoutId={`chat-blueprint-surface-${uid}`}
-                          transition={SPRING_SNAPPY}
-                          className="absolute inset-0 rounded-md bg-[#111827]"
-                        />
-                      )}
-                      <span className="relative z-10">{tab.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <div className="inline-flex p-0.5 rounded-lg bg-white border border-slate-300 shadow-sm text-[11px] font-semibold">
+              {(
+                [
+                  {
+                    id: 'satellite' as const,
+                    label: mode === 'blueprint' ? '위성 가도면' : '위성 지도',
+                  },
+                  { id: 'drafting' as const, label: '도면 보기' },
+                ] as const
+              ).map((tab) => {
+                const active = surfaceStyle === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSurfaceStyle(tab.id)}
+                    className={`relative px-2.5 py-1 rounded-md transition-colors ${
+                      active ? 'text-white' : 'text-slate-600 hover:text-[#111827]'
+                    }`}
+                  >
+                    {active && (
+                      <motion.div
+                        layoutId={`chat-blueprint-surface-${uid}`}
+                        transition={SPRING_SNAPPY}
+                        className="absolute inset-0 rounded-md bg-[#111827]"
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
 
             <button
               type="button"
@@ -694,32 +695,30 @@ export const FramedParcelSnapshot: React.FC<FramedParcelSnapshotProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {mode === 'blueprint' && (
-                    <div className="inline-flex p-0.5 rounded-lg bg-slate-100 text-[11px] font-semibold">
-                      <button
-                        type="button"
-                        onClick={() => setSurfaceStyle('satellite')}
-                        className={`px-2.5 py-1 rounded-md ${
-                          surfaceStyle === 'satellite'
-                            ? 'bg-[#111827] text-white'
-                            : 'text-slate-600'
-                        }`}
-                      >
-                        위성 가도면
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSurfaceStyle('drafting')}
-                        className={`px-2.5 py-1 rounded-md ${
-                          surfaceStyle === 'drafting'
-                            ? 'bg-[#111827] text-white'
-                            : 'text-slate-600'
-                        }`}
-                      >
-                        도면 보기
-                      </button>
-                    </div>
-                  )}
+                  <div className="inline-flex p-0.5 rounded-lg bg-slate-100 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setSurfaceStyle('satellite')}
+                      className={`px-2.5 py-1 rounded-md ${
+                        surfaceStyle === 'satellite'
+                          ? 'bg-[#111827] text-white'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      {mode === 'blueprint' ? '위성 가도면' : '위성 지도'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSurfaceStyle('drafting')}
+                      className={`px-2.5 py-1 rounded-md ${
+                        surfaceStyle === 'drafting'
+                          ? 'bg-[#111827] text-white'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      도면 보기
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setExpanded(false)}
