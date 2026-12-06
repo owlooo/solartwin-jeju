@@ -18,12 +18,15 @@ from pyproj import Transformer
 from shapely import affinity
 from shapely.geometry import MultiPolygon, Polygon, box, mapping, shape
 
-# Commercial 625W N-type TOPCon module dimensions (meters)
-MODULE_WIDTH_M = 1.134
-MODULE_LENGTH_M = 2.278
+# Commercial 625W N-type TOPCon module dimensions (meters) - 2L horizontal array
+MODULE_WIDTH_M = 1.134   # Short side (N-S slope per tier)
+MODULE_LENGTH_M = 2.278  # Long side (E-W width in landscape)
 MODULE_WATT_DEFAULT = 625.0
-COL_GAP_M = 0.04
-MAINTENANCE_AISLE_M = 0.35
+COL_GAP_M = 0.02         # 20mm mid-clamp gap between horizontal tables
+TIER_GAP_M = 0.02        # 20mm gap between bottom and top tier of a 2L table
+ARRAY_TIERS = 2
+SHADOW_SAFETY_MARGIN_M = 0.40  # Winter shoulder & O&M clearance beyond noon shadow
+MIN_AISLE_M = 0.80             # Minimum maintenance walkway at shallow tilt angles
 
 # Jeju representative latitude & winter solstice solar noon altitude (deg)
 JEJU_REF_LAT_DEG = 33.45
@@ -93,20 +96,27 @@ def find_nearest_jeju_weather_preset(lat: float, lon: float) -> Dict[str, Any]:
 
 def compute_row_pitch_m(tilt_deg: float) -> Dict[str, float]:
     """
-    Computes tilted horizontal module projection and inter-row shading clearance
-    for Jeju winter solstice noon altitude (33.11 deg) plus maintenance aisle.
+    Computes 2L paired horizontal array projection, array height, and inter-row shading
+    plus maintenance clearance for Jeju winter solstice noon altitude (33.11 deg).
     """
     tilt_rad = math.radians(max(0.0, min(60.0, tilt_deg)))
-    proj_length_m = MODULE_LENGTH_M * math.cos(tilt_rad)
-    module_height_m = MODULE_LENGTH_M * math.sin(tilt_rad)
-    shadow_gap_m = module_height_m / math.tan(math.radians(WINTER_SOLSTICE_ALT_DEG))
-    row_pitch_m = proj_length_m + shadow_gap_m + MAINTENANCE_AISLE_M
-    col_pitch_m = MODULE_WIDTH_M + COL_GAP_M
-    effective_area_per_module_sqm = row_pitch_m * col_pitch_m
+    tier_proj_m = MODULE_WIDTH_M * math.cos(tilt_rad)
+    tier_gap_proj_m = TIER_GAP_M * math.cos(tilt_rad)
+    array_slope_m = ARRAY_TIERS * MODULE_WIDTH_M + TIER_GAP_M
+    proj_length_m = array_slope_m * math.cos(tilt_rad)
+    array_height_m = array_slope_m * math.sin(tilt_rad)
+    shadow_gap_m = array_height_m / math.tan(math.radians(WINTER_SOLSTICE_ALT_DEG))
+    aisle_m = max(MIN_AISLE_M, shadow_gap_m + SHADOW_SAFETY_MARGIN_M)
+    row_pitch_m = proj_length_m + aisle_m
+    col_pitch_m = MODULE_LENGTH_M + COL_GAP_M
+    effective_area_per_module_sqm = (row_pitch_m * col_pitch_m) / ARRAY_TIERS
 
     return {
+        "tier_proj_m": round(tier_proj_m, 4),
+        "tier_gap_proj_m": round(tier_gap_proj_m, 4),
         "proj_length_m": round(proj_length_m, 3),
         "shadow_gap_m": round(shadow_gap_m, 3),
+        "aisle_m": round(aisle_m, 3),
         "row_pitch_m": round(row_pitch_m, 3),
         "col_pitch_m": round(col_pitch_m, 3),
         "effective_area_per_module_sqm": round(effective_area_per_module_sqm, 2),
@@ -192,6 +202,55 @@ def _geom_to_geojson_4326(geom_5186) -> Dict[str, Any]:
     return mapping(g_4326)
 
 
+def align_modules_to_inverter_strings(raw_module_count: int) -> Dict[str, Any]:
+    """
+    Aligns raw packed modules to an exact even series-string multiple (14/16/18 series)
+    safe for 625W TOPCon winter Voc and MPPT windows while preserving revenue capacity.
+    """
+    if raw_module_count <= 0:
+        return {
+            "aligned_module_count": 0,
+            "string_series_count": 0,
+            "string_parallel_count": 0,
+            "trimmed_orphan_modules": 0,
+            "string_spec_label": "-",
+        }
+
+    if raw_module_count < 14:
+        return {
+            "aligned_module_count": raw_module_count,
+            "string_series_count": raw_module_count,
+            "string_parallel_count": 1,
+            "trimmed_orphan_modules": 0,
+            "string_spec_label": f"{raw_module_count}직렬 × 1스트링",
+        }
+
+    pref_order = {16: 0, 18: 1, 14: 2}
+    best_score: Optional[Tuple[int, int]] = None
+    best_vals: Optional[Tuple[int, int, int, int]] = None
+
+    for s in (16, 18, 14):
+        strings = raw_module_count // s
+        if strings <= 0:
+            continue
+        aligned = s * strings
+        loss = raw_module_count - aligned
+        score = (loss, pref_order[s])
+        if best_score is None or score < best_score:
+            best_score = score
+            best_vals = (aligned, s, strings, loss)
+
+    assert best_vals is not None
+    aligned, best_s, best_strings, loss = best_vals
+    return {
+        "aligned_module_count": aligned,
+        "string_series_count": best_s,
+        "string_parallel_count": best_strings,
+        "trimmed_orphan_modules": loss,
+        "string_spec_label": f"{best_s}직렬 × {best_strings}스트링",
+    }
+
+
 def select_standard_inverter_spec(dc_kw: float) -> Dict[str, Any]:
     """Selects a commercial integer-rated Korean string inverter specification for a given DC capacity."""
     if dc_kw <= 0:
@@ -238,10 +297,12 @@ def _build_strategy_summary(
     parcel_area_sqm: float,
     effective_area_per_module_sqm: float,
     module_watt: float,
+    string_spec: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     count = len(rects_5186)
     dc_kw = round((count * module_watt) / 1000.0, 2)
     inv = select_standard_inverter_spec(dc_kw)
+    str_info = string_spec if string_spec is not None else align_modules_to_inverter_strings(count)
     occupied_sqm = round(min(parcel_area_sqm, count * effective_area_per_module_sqm), 2)
     idle_sqm = round(max(0.0, parcel_area_sqm - occupied_sqm), 2)
     occupied_pct = round((occupied_sqm / parcel_area_sqm) * 100.0, 1) if parcel_area_sqm > 0 else 0.0
@@ -256,6 +317,12 @@ def _build_strategy_summary(
         "inverter_unit_kw": inv["inverter_unit_kw"],
         "inverter_count": inv["inverter_count"],
         "inverter_spec_label": inv["inverter_spec_label"],
+        "array_layout_type": "2L",
+        "array_layout_label": "가로 2단 (2L)",
+        "string_series_count": str_info["string_series_count"],
+        "string_parallel_count": str_info["string_parallel_count"],
+        "string_spec_label": str_info["string_spec_label"],
+        "trimmed_orphan_modules": str_info["trimmed_orphan_modules"],
         "occupied_area_sqm": occupied_sqm,
         "occupied_area_pct": occupied_pct,
         "idle_area_sqm": idle_sqm,
@@ -325,12 +392,14 @@ def pack_solar_modules_in_parcel(
     col_pitch = pitch["col_pitch_m"]
     row_pitch = pitch["row_pitch_m"]
     proj_len = pitch["proj_length_m"]
+    tier_proj = pitch["tier_proj_m"]
+    tier_gap_proj = pitch["tier_gap_proj_m"]
 
-    xs = np.arange(minx, maxx - MODULE_WIDTH_M + 1e-6, col_pitch)
+    xs = np.arange(minx, maxx - MODULE_LENGTH_M + 1e-6, col_pitch)
     ys = np.arange(miny, maxy - proj_len + 1e-6, row_pitch)
 
     # Guard against enormous parcels (e.g. > 50,000 sqm forest)
-    total_candidates = len(xs) * len(ys)
+    total_candidates = len(xs) * len(ys) * ARRAY_TIERS
     truncated_grid = False
     if total_candidates > MAX_GRID_CANDIDATES and len(xs) > 0 and len(ys) > 0:
         scale = math.sqrt(MAX_GRID_CANDIDATES / total_candidates)
@@ -344,23 +413,33 @@ def pack_solar_modules_in_parcel(
         ys.sort()
         truncated_grid = True
 
-    candidate_rects: List[Polygon] = []
-    # Iterate South -> North (y ascending), then West -> East (x ascending)
+    bottom_rects: List[Polygon] = []
+    top_rects: List[Polygon] = []
+    # Iterate South -> North (y ascending), then West -> East (x ascending) in 2L pairs
     for y in ys:
-        y2 = float(y + proj_len)
-        y1 = float(y)
+        y_b1 = float(y)
+        y_b2 = float(y + tier_proj)
+        y_t1 = float(y + tier_proj + tier_gap_proj)
+        y_t2 = float(y + proj_len)
         for x in xs:
-            candidate_rects.append(box(float(x), y1, float(x + MODULE_WIDTH_M), y2))
+            x1 = float(x)
+            x2 = float(x + MODULE_LENGTH_M)
+            bottom_rects.append(box(x1, y_b1, x2, y_b2))
+            top_rects.append(box(x1, y_t1, x2, y_t2))
 
     packed_working: List[Polygon] = []
-    if candidate_rects:
-        mask = shapely.contains(working_poly, candidate_rects)
-        packed_working = [rect for rect, keep in zip(candidate_rects, mask) if keep]
+    if bottom_rects:
+        mask_b = shapely.contains(working_poly, bottom_rects)
+        mask_t = shapely.contains(working_poly, top_rects)
+        for b_rect, t_rect, keep_b, keep_t in zip(bottom_rects, top_rects, mask_b, mask_t):
+            if keep_b and keep_t:
+                packed_working.append(b_rect)
+                packed_working.append(t_rect)
 
     if not packed_working:
         return {
             "feasible": False,
-            "infeasible_reason": "필지 형상이 협소하거나 비정형이어서 625W 태양광 모듈(1.134m × 2.278m)을 1장 이상 온전히 배치할 수 없습니다.",
+            "infeasible_reason": "필지 형상이 협소하거나 비정형이어서 625W 가로 2단(2L) 태양광 어레이를 1세트 이상 온전히 배치할 수 없습니다.",
             "parcel_area_sqm": parcel_area_sqm,
             "usable_area_sqm": usable_area_sqm,
             "boundary_setback_m": boundary_setback_m,
@@ -379,15 +458,23 @@ def pack_solar_modules_in_parcel(
     else:
         packed_5186 = packed_working
 
-    # Strategy B: Full max packing
-    strat_b_rects = packed_5186
-    # Strategy A: Select up to 140 modules (87.5 kW DC < 90 kW) from South side onward
-    is_under_90kw_parcel = len(packed_5186) <= strategy_a_max_modules
-    strat_a_rects = packed_5186[:strategy_a_max_modules]
+    # Strategy B: Full max packing aligned to inverter string multiples
+    str_b = align_modules_to_inverter_strings(len(packed_5186))
+    strat_b_rects = packed_5186[: str_b["aligned_module_count"]]
+
+    # Strategy A: Up to 140 modules (87.5 kW DC <= 100 kW small-scale preferred tier) aligned cleanly
+    raw_a_count = min(len(packed_5186), strategy_a_max_modules)
+    str_a = align_modules_to_inverter_strings(raw_a_count)
+    strat_a_rects = packed_5186[: str_a["aligned_module_count"]]
+    is_under_90kw_parcel = len(strat_b_rects) <= strategy_a_max_modules
 
     eff_area = pitch["effective_area_per_module_sqm"]
-    strategy_b = _build_strategy_summary(strat_b_rects, parcel_area_sqm, eff_area, module_watt)
-    strategy_a = _build_strategy_summary(strat_a_rects, parcel_area_sqm, eff_area, module_watt)
+    strategy_b = _build_strategy_summary(
+        strat_b_rects, parcel_area_sqm, eff_area, module_watt, string_spec=str_b
+    )
+    strategy_a = _build_strategy_summary(
+        strat_a_rects, parcel_area_sqm, eff_area, module_watt, string_spec=str_a
+    )
 
     return {
         "feasible": True,

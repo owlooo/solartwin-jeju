@@ -16,6 +16,7 @@ from shapely.geometry import Polygon, mapping, shape
 
 from backend.engines.parcel_packing import (
     STRATEGY_A_MAX_MODULES,
+    align_modules_to_inverter_strings,
     compute_row_pitch_m,
     estimate_realistic_solar_costs,
     find_nearest_jeju_weather_preset,
@@ -192,3 +193,45 @@ def test_standard_inverter_spec_selection():
     s_zero = select_standard_inverter_spec(0.0)
     assert s_zero["inverter_ac_kw"] == 0.0
     assert s_zero["inverter_count"] == 0
+
+
+def test_2l_array_geometry_and_string_alignment():
+    """Verify 2L paired horizontal array layout and 14/16/18 series string alignment."""
+    a140 = align_modules_to_inverter_strings(140)
+    assert a140["aligned_module_count"] == 140
+    assert a140["string_spec_label"] == "14직렬 × 10스트링"
+    assert a140["trimmed_orphan_modules"] == 0
+
+    a386 = align_modules_to_inverter_strings(386)
+    assert a386["aligned_module_count"] == 384
+    assert a386["string_spec_label"] == "16직렬 × 24스트링"
+    assert a386["trimmed_orphan_modules"] == 2
+
+    a382 = align_modules_to_inverter_strings(382)
+    assert a382["aligned_module_count"] == 378
+    assert a382["string_spec_label"] == "18직렬 × 21스트링"
+    assert a382["trimmed_orphan_modules"] == 4
+
+    a10 = align_modules_to_inverter_strings(10)
+    assert a10["aligned_module_count"] == 10
+    assert a10["string_spec_label"] == "10직렬 × 1스트링"
+    assert a10["trimmed_orphan_modules"] == 0
+
+    ox, oy = 171000.0, 93500.0
+    l_shape = [
+        (ox, oy),
+        (ox + 60, oy),
+        (ox + 60, oy + 20),
+        (ox + 40, oy + 20),
+        (ox + 40, oy + 50),
+        (ox, oy + 50),
+        (ox, oy),
+    ]
+    res = pack_solar_modules_in_parcel(_poly_5186_to_geojson_4326(l_shape), tilt_deg=25.0, azimuth_deg=180.0)
+    for strat in (res["strategy_a"], res["strategy_b"]):
+        assert strat["array_layout_type"] == "2L"
+        assert strat["module_count"] % 2 == 0
+        assert strat["string_series_count"] * strat["string_parallel_count"] == strat["module_count"]
+        first_poly = shape(strat["modules_geojson"]).geoms[0]
+        minx, miny, maxx, maxy = first_poly.bounds
+        assert (maxx - minx) > (maxy - miny)

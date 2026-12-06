@@ -47,11 +47,11 @@ ASSUMPTION_CITATIONS: Dict[str, Dict[str, Any]] = {
     },
     "packing_winter_solstice": {
         "citation_id": "packing_winter_solstice",
-        "title": "제주 동지 남중고도(33.11°) 음영 이격 및 625W 모듈 자동 배치",
+        "title": "제주 동지 남중고도(33.11°) 2L 가로배치 이격 및 스트링 정합 설계",
         "source_org": "국토교통부 · 제주특별자치도 연속지적도 (EPSG:5186)",
         "law_title": "공간정보의 구축 및 관리 등에 관한 법률 · 연속지적도(AL_D002_50) · 동지 남중고도 이격 산정",
         "official_url": "https://www.law.go.kr/법령/공간정보의구축및관리등에관한법률",
-        "summary": "제주 기준위도 33.45°의 동지 남중고도(33.11°) 그림자 길이에 점검 통로 0.35m를 더해 625W(1.134m × 2.278m) 모듈 열간격을 계산합니다.",
+        "summary": "제주 태풍 풍압을 고려한 저고도 가로 2단(2L) 어레이와 동지 남중고도(33.11°) 음영·점검 이격, 625W 모듈 14~18직렬 스트링 정수 맞춤 및 상용 인버터 규격을 반영합니다.",
         "effective_from": "2024-01-01",
         "revision_date": None,
         "regulatory_status": "ACTIVE",

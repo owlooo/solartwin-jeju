@@ -33,6 +33,7 @@ from backend.tools.solar_tools import (
     GCP_PROJECT
 )
 from backend.knowledge.jeju_solar_policies import ASSUMPTION_CITATIONS
+from backend.engines.parcel_packing import align_modules_to_inverter_strings, select_standard_inverter_spec
 from backend.tools.policy_rag import search_jeju_solar_policy_rag_tool
 from backend.agents.validator import validate_agent_execution
 
@@ -41,6 +42,10 @@ logger = logging.getLogger(__name__)
 # Vertex AI Settings
 VERTEX_LOCATION = "global"
 VERTEX_MODEL = "gemini-3.8-flash"
+VERTEX_FAST_MODEL = "gemini-3.5-flash-lite"
+FAST_GEN_CONFIG = types.GenerateContentConfig(
+    thinking_config=types.ThinkingConfig(thinking_level="low")
+)
 
 # Daily in-memory cache for live regulatory google_search grounding results (key: YYYY-MM-DD)
 _REGULATORY_FRESHNESS_CACHE: Dict[str, Dict[str, Any]] = {}
@@ -67,14 +72,31 @@ def create_gemini_model() -> Gemini:
     )
 
 
-def build_agents(gemini_model: Gemini) -> Dict[str, LlmAgent]:
+def create_fast_gemini_model() -> Gemini:
+    """Creates low-latency Gemini 3.5 Flash-Lite client on Vertex AI global location."""
+    return Gemini(
+        model=VERTEX_FAST_MODEL,
+        client_kwargs={
+            "vertexai": True,
+            "project": GCP_PROJECT,
+            "location": VERTEX_LOCATION,
+        },
+    )
+
+
+def build_agents(
+    gemini_model: Gemini,
+    fast_model: Optional[Gemini] = None,
+) -> Dict[str, LlmAgent]:
     """Instantiates the specialized domain agents."""
-    
+    agent_fast_model = fast_model or create_fast_gemini_model()
+
     design_agent = LlmAgent(
         name="design_agent",
-        model=gemini_model,
+        model=agent_fast_model,
+        generate_content_config=FAST_GEN_CONFIG,
         instruction=(
-            "You are the Design Engineering Agent for SolarTwin JEJU.\n"
+            "You are the Design Engineering Agent for 제주해봄 (Jeju Haebom).\n"
             "Your role is strictly physical layout analysis, pvlib simulation, seasonal generation profile, "
             "and operational fault mitigation analysis.\n"
             "CRITICAL RULES:\n"
@@ -87,9 +109,10 @@ def build_agents(gemini_model: Gemini) -> Dict[str, LlmAgent]:
 
     business_agent = LlmAgent(
         name="business_agent",
-        model=gemini_model,
+        model=agent_fast_model,
+        generate_content_config=FAST_GEN_CONFIG,
         instruction=(
-            "You are the Business Feasibility Agent for SolarTwin JEJU.\n"
+            "You are the Business Feasibility Agent for 제주해봄 (Jeju Haebom).\n"
             "Your role is financial analysis, cash flow modeling, and curtailment/outage revenue loss assessment.\n"
             "CRITICAL RULES:\n"
             "1. In investment reviews (scenario_a), call analyze_jeju_financial_feasibility_tool (passing jimok when provided, omitting rec_weight unless overridden so exact RPS tiers apply) and write ONLY the financial analysis in concise Korean (8-14 lines + one clean 0%/5%/10% comparison Markdown table). Add inline markers [[cite:market_smp_jeju]] and [[cite:market_rec_spot]] when stating market price assumptions.\n"
@@ -102,9 +125,10 @@ def build_agents(gemini_model: Gemini) -> Dict[str, LlmAgent]:
 
     policy_rag_agent = LlmAgent(
         name="policy_rag_agent",
-        model=gemini_model,
+        model=agent_fast_model,
+        generate_content_config=FAST_GEN_CONFIG,
         instruction=(
-            "You are the Jeju Solar Policy & Power-Market RAG Agent for SolarTwin JEJU.\n"
+            "You are the Jeju Solar Policy & Power-Market RAG Agent for 제주해봄 (Jeju Haebom).\n"
             "Your role is strictly retrieving grounded Korean RPS REC weighting rules, Jeju 2027 curtailment telemetry rules (20kW+ LTE), "
             "power-trading options (2027 contract market transition vs spot SMP+REC), and land-category (지목) permitting checklists.\n"
             "CRITICAL RULES:\n"
@@ -117,9 +141,10 @@ def build_agents(gemini_model: Gemini) -> Dict[str, LlmAgent]:
 
     regulatory_verifier_agent = LlmAgent(
         name="regulatory_verifier_agent",
-        model=gemini_model,
+        model=agent_fast_model,
+        generate_content_config=FAST_GEN_CONFIG,
         instruction=(
-            "You are the Regulatory & Power-Market Freshness Verifier Agent for SolarTwin JEJU.\n"
+            "You are the Regulatory & Power-Market Freshness Verifier Agent for 제주해봄 (Jeju Haebom).\n"
             "Your role is to cross-check whether the preceding policy and financial assumptions align with the latest Korean regulations as of 2026-12 and 2027-01-01 transitions.\n"
             "CRITICAL RULES:\n"
             "1. Use google_search (at most 1 concise search query) to verify: (a) KEPCO grid connection rule expanding mandatory remote curtailment telemetry from 90kW+ to 20kW+ commercial solar (with LTE allowed) starting 2027-01-01, and (b) RPS abolition and transition to government competitive fixed-price contract market starting 2027-01-01, plus Jeju RE bidding rules.\n"
@@ -133,7 +158,7 @@ def build_agents(gemini_model: Gemini) -> Dict[str, LlmAgent]:
         name="diagnosis_agent",
         model=gemini_model,
         instruction=(
-            "You are the Operations & Diagnosis Agent for SolarTwin JEJU.\n"
+            "You are the Operations & Diagnosis Agent for 제주해봄 (Jeju Haebom).\n"
             "Your role is telemetry monitoring, anomaly detection using pvanalytics, and ML benchmark evaluation.\n"
             "CRITICAL RULES:\n"
             "1. Always call query_pvdaq_anomalies_and_loss_tool for the requested date and call "
@@ -252,7 +277,7 @@ async def stream_agent_workflow(
     yield format_sse("status", "orchestrator", {
         "step": "initializing",
         "scenario": scenario,
-        "message": f"Initializing SolarTwin Multi-Agent Graph for {scenario}..."
+        "message": f"Initializing 제주해봄 Multi-Agent Graph for {scenario}..."
     })
 
     # Prepare shared state with baseline static assumption citations
@@ -296,6 +321,8 @@ async def stream_agent_workflow(
             capex = params.get("capex_krw", 130_000_000.0)
             opex = params.get("annual_opex_krw", 2_000_000.0)
             dc_kw_est = (float(module_count) * float(module_watt)) / 1000.0
+            inv_spec = select_standard_inverter_spec(dc_kw_est)
+            str_spec = align_modules_to_inverter_strings(int(module_count))
 
             coord_ctx = (
                 f", custom_lat={custom_lat}, custom_lon={custom_lon}"
@@ -319,9 +346,11 @@ async def stream_agent_workflow(
                 f"Perform a modular Korean investment & regulatory pre-check for a Jeju landowner (preset '{preset_id}').\n"
                 f"{parcel_ctx_line}"
                 f"Design Parameters: tilt={tilt_deg} deg, azimuth={azimuth_deg} deg, module_count={module_count}, "
-                f"module_watt={module_watt}W, inverter_ac_kw={inverter_ac_kw}kW, capex={capex} KRW, opex={opex} KRW.\n"
+                f"module_watt={module_watt}W, inverter_ac_kw={inverter_ac_kw}kW, "
+                f"array_layout='가로 2단 (2L)', inverter_spec='{inv_spec['inverter_spec_label']}', string_config='{str_spec['string_spec_label']}', "
+                f"capex={capex} KRW, opex={opex} KRW.\n"
                 f"STRICT SCOPE SEPARATION (DO NOT OVERLAP OR DUPLICATE):\n"
-                f"- Design Agent: Call simulate_jeju_design_tool(preset_id='{preset_id}', tilt_deg={tilt_deg}, azimuth_deg={azimuth_deg}, module_count={module_count}, module_watt={module_watt}, inverter_ac_kw={inverter_ac_kw}{coord_ctx}) and report ONLY physical specs, annual/seasonal kWh generation (14% losses), capacity factor, and physical siting notes (8-12 lines) with [[cite:physics_pvgis_horizon]] / [[cite:packing_winter_solstice]]. Do NOT mention revenue, CAPEX, NPV, IRR, payback, or permitting.\n"
+                f"- Design Agent: Call simulate_jeju_design_tool(preset_id='{preset_id}', tilt_deg={tilt_deg}, azimuth_deg={azimuth_deg}, module_count={module_count}, module_watt={module_watt}, inverter_ac_kw={inverter_ac_kw}{coord_ctx}) and report ONLY physical specs, annual/seasonal kWh generation (14% losses), capacity factor, and physical siting notes (8-12 lines, briefly stating the Jeju wind-friendly 2L horizontal array, commercial inverter spec, and string configuration in 1 sentence) with [[cite:physics_pvgis_horizon]] / [[cite:packing_winter_solstice]]. Do NOT mention revenue, CAPEX, NPV, IRR, payback, or permitting.\n"
                 f"- Business Agent (Parallel): Call analyze_jeju_financial_feasibility_tool(jimok='{jimok}') and report ONLY financial returns (SMP+REC unit price, 0%/5%/10% curtailment Markdown table, 20-year cumulative net profit vs NPV(5%), 2027 contract-market note, omitted landowner costs) with [[cite:market_smp_jeju]] / [[cite:market_rec_spot]]. Do NOT use LaTeX ($...$ / $$...$$) or repeat monthly generation tables.\n"
                 f"- Policy RAG Agent (Parallel): Call search_jeju_solar_policy_rag_tool(query='제주 태양광 출력제어 20kW 원격제어 RPS 폐지 계약시장 REC 가중치 인허가', jimok='{jimok}', dc_capacity_kw={dc_kw_est}, parcel_address='{parcel_address}') and report ONLY cited Jeju regulatory, power-trading, and 지목 permitting checklists (10-14 lines) using [[cite:...]] markers.\n"
                 f"- Regulatory Verifier Agent (After Parallel): Verify via google_search that the 2027-01-01 20kW+ curtailment telemetry rule and RPS->contract market transition are accurately reflected, and output a 6-10 line Korean freshness verification summary.{cache_hint}"
