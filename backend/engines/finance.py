@@ -100,9 +100,31 @@ def calculate_cash_flows_and_metrics(
         "npv_krw": round(npv_val),
         "irr_pct": irr_val,
         "payback_years": payback_years if payback_years is not None else float(project_years),
+        "cumulative_net_profit_krw": round(cumulative_cf),
         "cash_flows": [round(c) for c in cash_flows],
         "annual_records": annual_records
     }
+
+
+def compute_jeju_rps_rec_weight(dc_capacity_kw: float, jimok: Optional[str] = None) -> float:
+    """
+    Computes Korea RPS REC weight by land category and capacity tier (MOTIE RPS notice):
+    - Forest land ('임' / 임야): 0.5
+    - Ordinary land <= 100 kW: 1.2
+    - Ordinary land 100 kW < cap <= 3,000 kW: capacity-weighted average of 1.2 (first 100kW) + 1.0 (excess)
+    - Ordinary land > 3,000 kW: weighted average including 0.8 above 3,000 kW
+    """
+    if dc_capacity_kw <= 0:
+        return 1.2
+    if jimok and "임" in jimok:
+        return 0.5
+    if dc_capacity_kw <= 100.0:
+        return 1.2
+    if dc_capacity_kw <= 3000.0:
+        weighted = (100.0 * 1.2 + (dc_capacity_kw - 100.0) * 1.0) / dc_capacity_kw
+        return round(weighted, 4)
+    weighted = (100.0 * 1.2 + 2900.0 * 1.0 + (dc_capacity_kw - 3000.0) * 0.8) / dc_capacity_kw
+    return round(weighted, 4)
 
 
 def analyze_jeju_business_feasibility(
@@ -208,6 +230,7 @@ def analyze_jeju_business_feasibility(
             "npv_loss_krw": npv_loss_krw,
             "irr_pct": irr,
             "payback_years": payback,
+            "cumulative_net_profit_krw": cf_metrics["cumulative_net_profit_krw"],
             "annual_records": cf_metrics["annual_records"]
         })
 

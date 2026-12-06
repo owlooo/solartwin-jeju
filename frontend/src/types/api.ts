@@ -57,6 +57,7 @@ export interface CurtailmentScenarioItem {
   npv_loss_krw: number;
   irr_pct: number | null;
   payback_years: number;
+  cumulative_net_profit_krw?: number;
 }
 
 export interface PhysicalSimulationResponse {
@@ -174,7 +175,17 @@ export interface MonitorReplayResponse {
 }
 
 export interface SSEAgentEvent {
-  event_type: 'status' | 'tool_call' | 'tool_result' | 'state_update' | 'message' | 'validation' | 'complete' | 'error';
+  event_type:
+    | 'status'
+    | 'tool_call'
+    | 'tool_result'
+    | 'state_update'
+    | 'message'
+    | 'validation'
+    | 'final_report'
+    | 'done'
+    | 'complete'
+    | 'error';
   agent: string;
   payload: Record<string, any>;
   timestamp?: string;
@@ -190,6 +201,11 @@ export interface AgentAnalyzeStreamRequest {
   inverter_ac_kw?: number;
   capex_krw?: number;
   annual_opex_krw?: number;
+  parcel_address?: string;
+  jimok?: string;
+  parcel_area_sqm?: number;
+  idle_area_pct?: number;
+  strategy_label?: string;
   target_date?: string;
   anomaly_threshold?: number;
 }

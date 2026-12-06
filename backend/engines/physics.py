@@ -116,7 +116,9 @@ def simulate_jeju_preset_system(
     module_count: int,
     module_watt: float,
     inverter_ac_kw: float,
-    weather_df: pd.DataFrame
+    weather_df: pd.DataFrame,
+    system_losses_pct: float = 14.0,
+    horizon_profile: Optional[Dict[float, float]] = None,
 ) -> Dict[str, Any]:
     """
     Simulates annual and monthly solar generation for a Jeju preset system.
@@ -152,14 +154,36 @@ def simulate_jeju_preset_system(
     surface_azimuth = azimuth_deg
     dni_extra = pvlib.irradiance.get_extra_radiation(times)
     
+    dni_clean = weather_df["dni"].clip(lower=0.0).copy()
+    ghi_clean = weather_df["ghi"].clip(lower=0.0)
+    dhi_clean = weather_df["dhi"].clip(lower=0.0)
+
+    horizon_shaded_hours = 0
+    if horizon_profile:
+        sorted_items = sorted((float(k), float(v)) for k, v in horizon_profile.items())
+        hz_az = np.array([k for k, _ in sorted_items], dtype=float)
+        hz_el = np.array([v for _, v in sorted_items], dtype=float)
+        if hz_az.size > 0:
+            # Ensure periodic wrap at 360 deg matching 0 deg
+            if hz_az[0] == 0.0 and hz_az[-1] < 360.0:
+                hz_az = np.append(hz_az, 360.0)
+                hz_el = np.append(hz_el, hz_el[0])
+            solar_az = solar_position["azimuth"].to_numpy()
+            solar_el = solar_position["apparent_elevation"].to_numpy()
+            horizon_el_interp = np.interp(solar_az, hz_az, hz_el)
+            shaded_mask = (solar_el > 0.0) & (solar_el < horizon_el_interp)
+            horizon_shaded_hours = int(np.sum(shaded_mask))
+            if horizon_shaded_hours > 0:
+                dni_clean = dni_clean.where(~shaded_mask, 0.0)
+
     poa_irradiance = pvlib.irradiance.get_total_irradiance(
         surface_tilt=surface_tilt,
         surface_azimuth=surface_azimuth,
         solar_zenith=solar_position["apparent_zenith"],
         solar_azimuth=solar_position["azimuth"],
-        dni=weather_df["dni"].clip(lower=0.0),
-        ghi=weather_df["ghi"].clip(lower=0.0),
-        dhi=weather_df["dhi"].clip(lower=0.0),
+        dni=dni_clean,
+        ghi=ghi_clean,
+        dhi=dhi_clean,
         dni_extra=dni_extra,
         model="perez"
     )
@@ -182,6 +206,9 @@ def simulate_jeju_preset_system(
         temp_ref=25.0
     )
     pdc_w = pdc_w.clip(lower=0.0)
+    # Apply standard PVWatts system losses (soiling, wiring, mismatch, availability)
+    loss_factor = 1.0 - (max(0.0, min(50.0, system_losses_pct)) / 100.0)
+    pdc_w = pdc_w * loss_factor
     
     # AC Power (Watts)
     pac0_w = inverter_ac_kw * 1000.0
@@ -210,5 +237,6 @@ def simulate_jeju_preset_system(
         "annual_generation_kwh": round(annual_generation_kwh, 2),
         "monthly_generation_kwh": {int(k): round(float(v), 2) for k, v in monthly_kwh.items()},
         "capacity_factor": round(capacity_factor, 4),
+        "horizon_shaded_hours": horizon_shaded_hours,
         "hourly_ac_kw": pac_kw
     }

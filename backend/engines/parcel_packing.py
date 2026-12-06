@@ -37,11 +37,17 @@ MAX_GRID_CANDIDATES = 12_000  # Safety guard against huge mountain/forest parcel
 _TO_5186 = Transformer.from_crs("EPSG:4326", "EPSG:5186", always_xy=True)
 _TO_4326 = Transformer.from_crs("EPSG:5186", "EPSG:4326", always_xy=True)
 
-# Existing 3 Jeju PVGIS TMY weather preset stations
+# 9-Zone Jeju PVGIS TMY weather & DEM horizon stations covering island-wide microclimates
 JEJU_WEATHER_STATIONS: Dict[str, Tuple[float, float, str]] = {
     "jeju_gyorae": (33.4351, 126.6886, "조천읍 교래리 중산간"),
     "jeju_haengwon": (33.5574, 126.8090, "구좌읍 행원리 동북부 해안"),
     "jeju_susan": (33.4467, 126.8803, "성산읍 수산리 동부 내륙"),
+    "jeju_city": (33.4996, 126.5312, "제주시 북부 도심·해안"),
+    "jeju_aewol": (33.4622, 126.3289, "애월읍 서북부 중산간"),
+    "jeju_hallim": (33.4105, 126.2690, "한림읍 서부 해안"),
+    "jeju_daejeong": (33.2271, 126.2512, "대정읍 서남부 평야"),
+    "jeju_seogwipo": (33.2541, 126.5601, "서귀포시 남부 해안"),
+    "jeju_namwon": (33.2799, 126.7197, "남원읍 동남부 해안"),
 }
 
 

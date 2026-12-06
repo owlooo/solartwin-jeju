@@ -93,6 +93,21 @@ def validate_agent_execution(
                 detail="Increasing curtailment rate must monotonically decrease project NPV."
             ))
 
+        # Check 5: Policy RAG Grounding (if policy_rag_agent executed)
+        if "policy_result" in shared_state:
+            policy_res = shared_state.get("policy_result", {})
+            docs = policy_res.get("matched_documents", []) if isinstance(policy_res, dict) else []
+            has_grounded_sources = len(docs) > 0 and all(
+                isinstance(d, dict) and bool(d.get("source")) for d in docs
+            )
+            checks.append(ValidationCheckResult(
+                check_name="Policy RAG Grounding",
+                passed=has_grounded_sources,
+                expected_value=">= 1 cited Jeju/RPS policy document",
+                actual_value=f"{len(docs)} documents matched",
+                detail="Policy RAG Agent must retrieve and cite verified Jeju regulatory/RPS documents."
+            ))
+
     elif scenario == "scenario_b":
         # Check 1: Diagnosis result exists
         diag_res = shared_state.get("diagnosis_result", {})

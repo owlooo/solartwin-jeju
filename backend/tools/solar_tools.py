@@ -18,9 +18,11 @@ from backend.engines.physics import (
     simulate_jeju_preset_system,
     PVDAQ_2107_CONFIG
 )
+from backend.engines.parcel_packing import JEJU_WEATHER_STATIONS
 from backend.engines.finance import (
     analyze_jeju_business_feasibility,
-    validate_system_capacity
+    compute_jeju_rps_rec_weight,
+    validate_system_capacity,
 )
 
 logger = logging.getLogger(__name__)
@@ -76,13 +78,22 @@ def simulate_jeju_design_tool(
         preset_id = "jeju_gyorae"
         weather_file = PRESETS_DIR / f"jeju_weather_{preset_id}.parquet"
 
-    # Coordinates mapping
-    coords = {
-        "jeju_gyorae": (33.4351, 126.6886, "조천읍 교래리 중산간"),
-        "jeju_haengwon": (33.5574, 126.8090, "구좌읍 행원리 동북부 해안"),
-        "jeju_susan": (33.4467, 126.8803, "성산읍 수산리 동부 내륙")
-    }
-    lat, lon, site_name = coords.get(preset_id, coords["jeju_gyorae"])
+    # Coordinates mapping across all 9 Jeju stations
+    lat, lon, site_name = JEJU_WEATHER_STATIONS.get(
+        preset_id, JEJU_WEATHER_STATIONS["jeju_gyorae"]
+    )
+
+    horizon_profile: Optional[Dict[float, float]] = None
+    horizons_file = PRESETS_DIR / "jeju_horizons.json"
+    if horizons_file.exists():
+        try:
+            with open(horizons_file, "r", encoding="utf-8") as f:
+                hdata = json.load(f)
+            entry = hdata.get(preset_id)
+            if entry and isinstance(entry.get("profile"), dict):
+                horizon_profile = {float(k): float(v) for k, v in entry["profile"].items()}
+        except Exception:
+            horizon_profile = None
     
     # 2. Run deterministic pvlib simulation
     weather_df = pd.read_parquet(weather_file)
@@ -94,7 +105,8 @@ def simulate_jeju_design_tool(
         module_count=module_count,
         module_watt=module_watt,
         inverter_ac_kw=inverter_ac_kw,
-        weather_df=weather_df
+        weather_df=weather_df,
+        horizon_profile=horizon_profile,
     )
     
     result = {
@@ -109,6 +121,7 @@ def simulate_jeju_design_tool(
         "annual_generation_kwh": sim_result["annual_generation_kwh"],
         "capacity_factor": sim_result["capacity_factor"],
         "capacity_factor_pct": f"{sim_result['capacity_factor'] * 100:.2f}%",
+        "horizon_shaded_hours": sim_result.get("horizon_shaded_hours", 0),
         "monthly_generation_kwh": sim_result["monthly_generation_kwh"]
     }
     
@@ -131,13 +144,15 @@ def analyze_jeju_financial_feasibility_tool(
     project_years: int = 20,
     smp_krw_per_kwh: float = 137.0,
     rec_krw_per_rec: float = 73_000.0,
-    rec_weight: float = 1.2,
+    rec_weight: Optional[float] = None,
+    jimok: Optional[str] = None,
     tool_context: Optional[ToolContext] = None
 ) -> Dict[str, Any]:
     """
     Computes deterministic financial feasibility and 0%, 5%, 10% curtailment loss scenarios for Jeju.
     Evaluates 20-year cash flows, NPV, IRR, and payback period using numpy-financial.
     Strictly prevents double-counting between SMP/REC and PPA.
+    When rec_weight is omitted, computes the exact Korean RPS tiered REC weight from capacity and land category (지목).
     
     Args:
         annual_unconstrained_generation_kwh: Baseline annual generation from physical model
@@ -149,8 +164,16 @@ def analyze_jeju_financial_feasibility_tool(
         project_years: Project lifetime in years (default 20)
         smp_krw_per_kwh: System Marginal Price (KRW/kWh, default 137.0)
         rec_krw_per_rec: Renewable Energy Certificate price (KRW/REC, default 73,000)
-        rec_weight: REC weight multiplier (default 1.2)
+        rec_weight: Optional explicit REC weight multiplier (computed from RPS tiers + jimok if omitted)
+        jimok: Optional cadastral land category (e.g., '전', '답', '임', '대')
     """
+    dc_kw = (module_count * module_watt) / 1000.0
+    effective_rec_weight = (
+        rec_weight
+        if rec_weight is not None
+        else compute_jeju_rps_rec_weight(dc_kw, jimok)
+    )
+
     feasibility = analyze_jeju_business_feasibility(
         module_count=module_count,
         module_watt=module_watt,
@@ -162,7 +185,7 @@ def analyze_jeju_financial_feasibility_tool(
         revenue_mode="merchant",
         smp_krw_per_kwh=smp_krw_per_kwh,
         rec_krw_per_rec=rec_krw_per_rec,
-        rec_weight=rec_weight,
+        rec_weight=effective_rec_weight,
         curtailment_scenarios=[0.0, 0.05, 0.10]
     )
     
@@ -176,12 +199,14 @@ def analyze_jeju_financial_feasibility_tool(
             "annual_revenue_loss_krw": sc["annual_revenue_loss_krw"],
             "npv_krw": sc["npv_krw"],
             "npv_loss_krw": sc["npv_loss_krw"],
+            "cumulative_net_profit_krw": sc.get("cumulative_net_profit_krw"),
             "irr_pct": sc["irr_pct"],
             "payback_years": sc["payback_years"]
         })
         
     result = {
         "effective_unit_price_krw_per_kwh": feasibility["revenue_structure"]["effective_unit_price_krw_per_kwh"],
+        "rec_weight": effective_rec_weight,
         "unconstrained_annual_generation_kwh": feasibility["unconstrained_annual_generation_kwh"],
         "capex_krw": capex_krw,
         "scenarios": summary_scenarios

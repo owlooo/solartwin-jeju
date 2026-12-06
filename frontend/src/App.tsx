@@ -14,10 +14,30 @@ const ValidationReportView = lazy(() =>
     default: m.ValidationReportView,
   }))
 );
+const MotionLabView = lazy(() =>
+  import('./lab/MotionLabView').then((m) => ({ default: m.MotionLabView }))
+);
+const WorkspacePrototypeView = lazy(() =>
+  import('./lab/WorkspacePrototypeView').then((m) => ({
+    default: m.WorkspacePrototypeView,
+  }))
+);
+const ConversationalFlowView = lazy(() =>
+  import('./lab/ConversationalFlowView').then((m) => ({
+    default: m.ConversationalFlowView,
+  }))
+);
+
+const searchParams =
+  typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+const labMode = searchParams?.get('lab');
+const isLegacyMode = searchParams?.get('legacy') === '1';
+const isMotionLab = labMode === 'motion';
+const isWorkspaceLab = labMode === 'workspace';
 
 const DEFAULT_FEATURED_PNU = '5011025929104430000';
 
-export const App: React.FC = () => {
+const LegacyOnboardingApp: React.FC = () => {
   const [activePage, setActivePage] = useState<ActivePage>('wizard');
   const [wizardStep, setWizardStep] = useState<WizardStep>(1);
 
@@ -223,10 +243,67 @@ export const App: React.FC = () => {
         <footer className="border-t border-slate-200/80 bg-white py-6 text-xs text-slate-400">
           <div className="max-w-5xl mx-auto px-5 sm:px-6 flex flex-wrap items-center justify-between gap-3">
             <span>SolarTwin JEJU · 제주 연속지적도 기반 태양광 투자 의사결정 시뮬레이터</span>
-            <span>BigQuery GIS 887,823필지 · Shapely 비정형 패킹 · PVDAQ 2107 실측 검증</span>
+            <div className="flex items-center gap-3">
+              <a href="/" className="text-slate-500 hover:text-[#111827] font-medium">
+                대화형 새 화면으로
+              </a>
+              <span>BigQuery GIS 887,823필지 · Shapely 비정형 패킹 · PVDAQ 2107 실측 검증</span>
+            </div>
           </div>
         </footer>
       </div>
+    </MotionConfig>
+  );
+};
+
+export const App: React.FC = () => {
+  if (isMotionLab) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-[#FFFFFF] text-sm text-slate-500">
+              모션 비교 샌드박스를 불러오는 중입니다...
+            </div>
+          }
+        >
+          <MotionLabView />
+        </Suspense>
+      </MotionConfig>
+    );
+  }
+
+  if (isWorkspaceLab) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-[#FFFFFF] text-sm text-slate-500">
+              풀스크린 지도 워크스페이스를 불러오는 중입니다...
+            </div>
+          }
+        >
+          <WorkspacePrototypeView />
+        </Suspense>
+      </MotionConfig>
+    );
+  }
+
+  if (isLegacyMode) {
+    return <LegacyOnboardingApp />;
+  }
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center bg-[#FFFFFF] text-sm text-slate-500">
+            제주 태양광 투자 도우미를 불러오는 중입니다...
+          </div>
+        }
+      >
+        <ConversationalFlowView />
+      </Suspense>
     </MotionConfig>
   );
 };

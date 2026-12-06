@@ -55,6 +55,7 @@ class CurtailmentScenarioItem(BaseModel):
     npv_loss_krw: float
     irr_pct: Optional[float]
     payback_years: float
+    cumulative_net_profit_krw: Optional[float] = None
 
 
 class PhysicalSimulationResponse(BaseModel):
@@ -147,6 +148,11 @@ class AgentAnalyzeStreamRequest(BaseModel):
     inverter_ac_kw: Optional[float] = Field(default=100.0, description="For scenario_a: Inverter AC capacity")
     capex_krw: Optional[float] = Field(default=130_000_000.0, description="For scenario_a: CAPEX")
     annual_opex_krw: Optional[float] = Field(default=2_000_000.0, description="For scenario_a: OPEX")
+    parcel_address: Optional[str] = Field(default=None, description="For scenario_a: Selected Jeju parcel address")
+    jimok: Optional[str] = Field(default=None, description="For scenario_a: Land category (지목)")
+    parcel_area_sqm: Optional[float] = Field(default=None, description="For scenario_a: Parcel area in sqm")
+    idle_area_pct: Optional[float] = Field(default=None, description="For scenario_a: Remaining idle land %")
+    strategy_label: Optional[str] = Field(default=None, description="For scenario_a: Selected strategy label")
     target_date: Optional[str] = Field(default="2025-10-15", description="For scenario_b: Date to diagnose (YYYY-MM-DD)")
     anomaly_threshold: Optional[float] = Field(default=0.15, description="For scenario_b: Residual deviation threshold")
 

@@ -30,6 +30,7 @@ from backend.tools.solar_tools import (
     get_model_validation_benchmark_tool,
     GCP_PROJECT
 )
+from backend.tools.policy_rag import search_jeju_solar_policy_rag_tool
 from backend.agents.validator import validate_agent_execution
 
 logger = logging.getLogger(__name__)
@@ -68,11 +69,11 @@ def build_agents(gemini_model: Gemini) -> Dict[str, LlmAgent]:
         model=gemini_model,
         instruction=(
             "You are the Design Engineering Agent for SolarTwin JEJU.\n"
-            "Your role is physical layout analysis, pvlib simulation, panel tilt/azimuth optimization, "
+            "Your role is strictly physical layout analysis, pvlib simulation, seasonal generation profile, "
             "and operational fault mitigation analysis.\n"
             "CRITICAL RULES:\n"
-            "1. In investment reviews, call simulate_jeju_design_tool.\n"
-            "2. In operational diagnosis, call analyze_inverter_fault_mitigation_tool to assess hardware/thermal issues.\n"
+            "1. In investment reviews (scenario_a), call simulate_jeju_design_tool and write ONLY a concise Korean physical engineering summary (8-12 lines: system DC/AC capacity, 14%-loss annual kWh, capacity factor, peak/low season note). DO NOT output any revenue, CAPEX, OPEX, NPV, IRR, payback tables, or regulatory/permitting checklists—leave those strictly to business_agent and policy_rag_agent.\n"
+            "2. In operational diagnosis (scenario_b), call analyze_inverter_fault_mitigation_tool to assess hardware/thermal issues.\n"
             "3. Distinguish kW (capacity/instantaneous power) from kWh (energy generation)."
         ),
         tools=[simulate_jeju_design_tool, analyze_inverter_fault_mitigation_tool]
@@ -85,11 +86,27 @@ def build_agents(gemini_model: Gemini) -> Dict[str, LlmAgent]:
             "You are the Business Feasibility Agent for SolarTwin JEJU.\n"
             "Your role is financial analysis, cash flow modeling, and curtailment/outage revenue loss assessment.\n"
             "CRITICAL RULES:\n"
-            "1. In investment reviews, call analyze_jeju_financial_feasibility_tool for 0/5/10% curtailment NPV/IRR.\n"
-            "2. In operational diagnosis, call calculate_operational_loss_revenue_tool for exact revenue loss in KRW.\n"
-            "3. Enforce Jeju market rules: Unit price = SMP + (REC/1000 * REC_weight). Never double-count PPA."
+            "1. In investment reviews (scenario_a), call analyze_jeju_financial_feasibility_tool (passing jimok when provided, omitting rec_weight unless overridden so exact RPS tiers apply) and write ONLY the financial analysis in concise Korean (8-14 lines + one clean 0%/5%/10% comparison Markdown table).\n"
+            "2. In operational diagnosis (scenario_b), call calculate_operational_loss_revenue_tool for exact revenue loss in KRW.\n"
+            "3. Enforce Jeju market rules: Unit price = SMP + (REC/1000 * REC_weight). Never double-count PPA. Clearly separate 20-year cumulative net profit from discounted NPV(5%), and briefly list omitted landowner costs (농지보전부담금/토지 기회비용/세금/인버터 교체비/한전 연계비).\n"
+            "4. FORMATTING: Write plain Korean and standard Markdown tables only. NEVER use LaTeX math syntax ($...$, $$...$$, \\text{}, \\frac{}) and DO NOT repeat monthly kWh tables or permitting checklists."
         ),
         tools=[analyze_jeju_financial_feasibility_tool, calculate_operational_loss_revenue_tool]
+    )
+
+    policy_rag_agent = LlmAgent(
+        name="policy_rag_agent",
+        model=gemini_model,
+        instruction=(
+            "You are the Jeju Solar Policy & Power-Market RAG Agent for SolarTwin JEJU.\n"
+            "Your role is strictly retrieving grounded Korean RPS REC weighting rules, Jeju 90kW curtailment/bidding policies, "
+            "power-trading options (SMP+REC vs fixed contract), and land-category (지목) permitting checklists.\n"
+            "CRITICAL RULES:\n"
+            "1. Always call search_jeju_solar_policy_rag_tool with the parcel's jimok, dc_capacity_kw, and parcel_address.\n"
+            "2. Report ONLY concise Korean regulatory, power-trading, and permitting points citing exact document titles/sources from the tool (10-14 lines). Never fabricate rules, repeat generation/financial tables, or claim guaranteed permit approval.\n"
+            "3. End with a clear reminder to verify parcel zoning (농업진흥지역/생태·경관보전지구) and KEPCO substation capacity."
+        ),
+        tools=[search_jeju_solar_policy_rag_tool]
     )
 
     diagnosis_agent = LlmAgent(
@@ -111,6 +128,7 @@ def build_agents(gemini_model: Gemini) -> Dict[str, LlmAgent]:
     return {
         "design_agent": design_agent,
         "business_agent": business_agent,
+        "policy_rag_agent": policy_rag_agent,
         "diagnosis_agent": diagnosis_agent
     }
 
@@ -122,7 +140,13 @@ def build_scenario_workflow(scenario: str, gemini_model: Gemini) -> Any:
     if scenario == "scenario_a":
         return SequentialAgent(
             name="scenario_a_investment_workflow",
-            sub_agents=[agents["design_agent"], agents["business_agent"]]
+            sub_agents=[
+                agents["design_agent"],
+                ParallelAgent(
+                    name="parallel_finance_and_policy_rag",
+                    sub_agents=[agents["business_agent"], agents["policy_rag_agent"]]
+                )
+            ]
         )
     else:  # scenario_b
         return SequentialAgent(
@@ -184,6 +208,12 @@ async def stream_agent_workflow(
         )
 
         # Formulate initial prompt based on scenario
+        parcel_address = params.get("parcel_address") or ""
+        jimok = params.get("jimok") or ""
+        parcel_area_sqm = params.get("parcel_area_sqm")
+        idle_area_pct = params.get("idle_area_pct")
+        strategy_label = params.get("strategy_label") or ""
+
         if scenario == "scenario_a":
             preset_id = params.get("preset_id", "jeju_gyorae")
             tilt_deg = params.get("tilt_deg", 25.0)
@@ -193,14 +223,24 @@ async def stream_agent_workflow(
             inverter_ac_kw = params.get("inverter_ac_kw", 100.0)
             capex = params.get("capex_krw", 130_000_000.0)
             opex = params.get("annual_opex_krw", 2_000_000.0)
+            dc_kw_est = (float(module_count) * float(module_watt)) / 1000.0
+
+            parcel_ctx_line = (
+                f"Parcel Context: address='{parcel_address or preset_id}', jimok='{jimok or '미지정'}', "
+                f"area_sqm={parcel_area_sqm if parcel_area_sqm is not None else 'N/A'}, "
+                f"idle_area_pct={idle_area_pct if idle_area_pct is not None else 'N/A'}%, "
+                f"strategy='{strategy_label or '기본 배치'}', dc_capacity_kw={dc_kw_est}.\n"
+            )
 
             user_prompt = (
-                f"Perform end-to-end solar investment feasibility review for preset '{preset_id}'.\n"
-                f"Parameters: tilt={tilt_deg} deg, azimuth={azimuth_deg} deg, module_count={module_count}, "
+                f"Perform a modular Korean investment & regulatory pre-check for a Jeju landowner (preset '{preset_id}').\n"
+                f"{parcel_ctx_line}"
+                f"Design Parameters: tilt={tilt_deg} deg, azimuth={azimuth_deg} deg, module_count={module_count}, "
                 f"module_watt={module_watt}W, inverter_ac_kw={inverter_ac_kw}kW, capex={capex} KRW, opex={opex} KRW.\n"
-                f"Step 1: Design Agent calculates physical generation using simulate_jeju_design_tool.\n"
-                f"Step 2: Business Agent reads physical generation and calculates 0%, 5%, 10% curtailment scenarios.\n"
-                f"Step 3: Provide investment recommendation."
+                f"STRICT SCOPE SEPARATION (DO NOT OVERLAP OR DUPLICATE):\n"
+                f"- Design Agent: Call simulate_jeju_design_tool and report ONLY physical specs, annual/seasonal kWh generation (14% losses), capacity factor, and physical siting notes (8-12 lines). Do NOT mention revenue, CAPEX, NPV, IRR, payback, or permitting.\n"
+                f"- Business Agent (Parallel): Call analyze_jeju_financial_feasibility_tool(jimok='{jimok}') and report ONLY financial returns (SMP+REC unit price, 0%/5%/10% curtailment Markdown table, 20-year cumulative net profit vs NPV(5%), omitted landowner costs). Do NOT use LaTeX ($...$ / $$...$$) or repeat monthly generation tables.\n"
+                f"- Policy RAG Agent (Parallel): Call search_jeju_solar_policy_rag_tool(query='제주 태양광 출력제어 REC 가중치 전력거래 인허가', jimok='{jimok}', dc_capacity_kw={dc_kw_est}, parcel_address='{parcel_address}') and report ONLY cited Jeju regulatory, power-trading, and 지목 permitting checklists (10-14 lines)."
             )
         else: # scenario_b
             target_date = params.get("target_date", "2025-08-16")
@@ -248,6 +288,8 @@ async def stream_agent_workflow(
                             shared_state["design_result"] = resp_data.get("result", resp_data)
                         elif "financial" in resp_name:
                             shared_state["financial_result"] = resp_data.get("result", resp_data)
+                        elif "policy" in resp_name:
+                            shared_state["policy_result"] = resp_data.get("result", resp_data)
                         elif "anomal" in resp_name:
                             shared_state["diagnosis_result"] = resp_data.get("result", resp_data)
                         elif "validation" in resp_name or "benchmark" in resp_name:
@@ -306,20 +348,44 @@ async def stream_agent_workflow(
                 module_count=params.get("module_count", 160),
                 module_watt=params.get("module_watt", 625.0),
                 capex_krw=params.get("capex_krw", 130_000_000.0),
-                annual_opex_krw=params.get("annual_opex_krw", 2_000_000.0)
+                annual_opex_krw=params.get("annual_opex_krw", 2_000_000.0),
+                jimok=jimok or None,
             )
             shared_state["financial_result"] = f_res
             yield format_sse("tool_result", "business_agent", {"tool_name": "analyze_jeju_financial_feasibility_tool", "result": f_res})
 
-            msg_text = (
-                f"### [Investment Review Summary - {d_res['site_name']}]\n"
-                f"- **DC Capacity:** {d_res['system_dc_kw']} kW ({d_res['module_count']} panels x {d_res['module_watt']}W)\n"
-                f"- **Annual Expected Generation:** {d_res['annual_generation_kwh']:,.1f} kWh (Capacity Factor: {d_res['capacity_factor_pct']})\n"
-                f"- **Base Financials (0% Curtailment):** NPV ₩{f_res['scenarios'][0]['npv_krw']:,}, IRR {f_res['scenarios'][0]['irr_pct']}%, Payback {f_res['scenarios'][0]['payback_years']} yrs\n"
-                f"- **Curtailment Risk (10% Curtailment):** NPV drops by ₩{f_res['scenarios'][2]['npv_loss_krw']:,} to ₩{f_res['scenarios'][2]['npv_krw']:,}."
+            p_res = search_jeju_solar_policy_rag_tool(
+                query=f"제주 태양광 출력제어 REC 가중치 전력거래 인허가 {jimok} {strategy_label}",
+                jimok=jimok,
+                dc_capacity_kw=d_res["system_dc_kw"],
+                parcel_address=parcel_address,
             )
-            collected_agent_messages.append(msg_text)
-            yield format_sse("message", "business_agent", {"text": msg_text})
+            shared_state["policy_result"] = p_res
+            yield format_sse("tool_result", "policy_rag_agent", {"tool_name": "search_jeju_solar_policy_rag_tool", "result": p_res})
+
+            sc_base = f_res["scenarios"][1] if d_res["system_dc_kw"] >= 90.0 else f_res["scenarios"][0]
+            sc_label = "출력제어 5% 반영 기준" if d_res["system_dc_kw"] >= 90.0 else "출력제어 0% 기준 (90kW 미만)"
+            msg_fin = (
+                f"### [설계 · 사업성 검토 - {parcel_address or d_res['site_name']}]\n"
+                f"- **설비 규모:** DC {d_res['system_dc_kw']} kW ({d_res['module_count']}장 × {d_res['module_watt']}W, REC 가중치 {f_res['rec_weight']})\n"
+                f"- **예상 연간 발전량:** {d_res['annual_generation_kwh']:,.1f} kWh (시스템 손실 14% 반영 · 이용률 {d_res['capacity_factor_pct']})\n"
+                f"- **{sc_label}:** 20년 순이익 ₩{sc_base['cumulative_net_profit_krw']:,} / NPV(5%) ₩{sc_base['npv_krw']:,} / IRR {sc_base['irr_pct']}% / 손익분기 약 {sc_base['payback_years']}년\n"
+                f"- **출력제어 10% 스트레스 시:** NPV ₩{f_res['scenarios'][2]['npv_krw']:,} (회수기간 {f_res['scenarios'][2]['payback_years']}년)"
+            )
+            collected_agent_messages.append(msg_fin)
+            yield format_sse("message", "business_agent", {"text": msg_fin})
+
+            policy_lines = []
+            for doc in p_res.get("matched_documents", [])[:3]:
+                items = "\n".join([f"  - {item}" for item in doc.get("checklist_items", [])[:2]])
+                policy_lines.append(f"- **{doc['title']}** *(출처: {doc['source']})*\n{items}")
+            msg_policy = (
+                f"### [제주 정책 · 전력거래 · 인허가 RAG 체크리스트 (지목: {p_res['jimok']})]\n"
+                + "\n".join(policy_lines)
+                + f"\n- {p_res['verification_notice']}"
+            )
+            collected_agent_messages.append(msg_policy)
+            yield format_sse("message", "policy_rag_agent", {"text": msg_policy})
 
         else: # scenario_b
             target_date = params.get("target_date", "2025-08-16")

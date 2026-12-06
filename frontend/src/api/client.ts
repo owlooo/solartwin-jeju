@@ -146,11 +146,25 @@ export async function streamAgentWorkflow(
           if (dataStr) {
             try {
               const parsed = JSON.parse(dataStr);
+              const resolvedType = parsed.event || eventType;
+              const resolvedAgent = parsed.author || parsed.agent || 'system';
+              const rawPayload =
+                parsed.data !== undefined ? parsed.data : parsed.payload || parsed;
+              const resolvedPayload =
+                resolvedType === 'validation' &&
+                rawPayload &&
+                typeof rawPayload === 'object'
+                  ? {
+                      ...rawPayload,
+                      validation_passed:
+                        rawPayload.validation_passed ?? rawPayload.status === 'PASSED',
+                    }
+                  : rawPayload;
               onEvent({
-                event_type: eventType as any,
-                agent: parsed.agent || 'system',
-                payload: parsed.payload || parsed,
-                timestamp: parsed.timestamp || new Date().toISOString()
+                event_type: resolvedType as any,
+                agent: resolvedAgent,
+                payload: resolvedPayload,
+                timestamp: parsed.timestamp || new Date().toISOString(),
               });
             } catch (e) {
               console.warn('Could not parse SSE JSON data:', dataStr, e);

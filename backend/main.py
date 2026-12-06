@@ -41,7 +41,10 @@ from backend.schemas.contracts import (
     ParcelPackResponse,
 )
 from backend.engines.physics import simulate_jeju_preset_system
-from backend.engines.finance import analyze_jeju_business_feasibility
+from backend.engines.finance import (
+    analyze_jeju_business_feasibility,
+    compute_jeju_rps_rec_weight,
+)
 from backend.engines.parcel_packing import (
     pack_solar_modules_in_parcel,
     find_nearest_jeju_weather_preset,
@@ -169,6 +172,7 @@ def get_presets() -> PresetsResponse:
 
 
 _WEATHER_CACHE: Dict[str, pd.DataFrame] = {}
+_HORIZONS_DATA: Optional[Dict[str, Any]] = None
 
 
 def _load_weather_df(preset_id: str) -> pd.DataFrame:
@@ -180,6 +184,21 @@ def _load_weather_df(preset_id: str) -> pd.DataFrame:
     df = pd.read_parquet(weather_file)
     _WEATHER_CACHE[preset_id] = df
     return df
+
+
+def _load_horizon_profile(preset_id: str) -> Optional[Dict[float, float]]:
+    global _HORIZONS_DATA
+    if _HORIZONS_DATA is None:
+        horizons_file = PRESETS_DIR / "jeju_horizons.json"
+        if horizons_file.exists():
+            with open(horizons_file, "r", encoding="utf-8") as f:
+                _HORIZONS_DATA = json.load(f)
+        else:
+            _HORIZONS_DATA = {}
+    entry = _HORIZONS_DATA.get(preset_id)
+    if not entry or not isinstance(entry.get("profile"), dict):
+        return None
+    return {float(k): float(v) for k, v in entry["profile"].items()}
 
 
 def _run_simulation_core(
@@ -203,6 +222,7 @@ def _run_simulation_core(
     rec_weight: float = 1.2,
 ) -> PhysicalSimulationResponse:
     weather_df = _load_weather_df(weather_preset_id)
+    horizon_profile = _load_horizon_profile(weather_preset_id)
 
     phys_res = simulate_jeju_preset_system(
         lat=lat,
@@ -213,6 +233,7 @@ def _run_simulation_core(
         module_watt=module_watt,
         inverter_ac_kw=inverter_ac_kw,
         weather_df=weather_df,
+        horizon_profile=horizon_profile,
     )
 
     fin_res = analyze_jeju_business_feasibility(
@@ -244,6 +265,7 @@ def _run_simulation_core(
             npv_loss_krw=sc["npv_loss_krw"],
             irr_pct=sc["irr_pct"],
             payback_years=sc["payback_years"],
+            cumulative_net_profit_krw=sc.get("cumulative_net_profit_krw"),
         ))
 
     return PhysicalSimulationResponse(
@@ -369,6 +391,8 @@ def api_pack_parcel(pnu: str, req: Optional[ParcelPackRequest] = None) -> Parcel
     if pack_res["feasible"] and pack_res["strategy_a"] and pack_res["strategy_b"]:
         pa = pack_res["strategy_a"]
         pb = pack_res["strategy_b"]
+        rec_a = compute_jeju_rps_rec_weight(pa["dc_capacity_kw"], parcel_meta.jimok)
+        rec_b = compute_jeju_rps_rec_weight(pb["dc_capacity_kw"], parcel_meta.jimok)
 
         sim_a = _run_simulation_core(
             preset_id=nearest_weather["preset_id"],
@@ -383,6 +407,7 @@ def api_pack_parcel(pnu: str, req: Optional[ParcelPackRequest] = None) -> Parcel
             inverter_ac_kw=pa["inverter_ac_kw"],
             capex_krw=pa["capex_krw"],
             annual_opex_krw=pa["annual_opex_krw"],
+            rec_weight=rec_a,
         )
 
         if pack_res["is_under_90kw_parcel"]:
@@ -401,6 +426,7 @@ def api_pack_parcel(pnu: str, req: Optional[ParcelPackRequest] = None) -> Parcel
                 inverter_ac_kw=pb["inverter_ac_kw"],
                 capex_krw=pb["capex_krw"],
                 annual_opex_krw=pb["annual_opex_krw"],
+                rec_weight=rec_b,
             )
 
     return ParcelPackResponse(
