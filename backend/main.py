@@ -46,16 +46,19 @@ from backend.engines.finance import (
     compute_jeju_rps_rec_weight,
 )
 from backend.engines.parcel_packing import (
+    JEJU_WEATHER_STATIONS,
     pack_solar_modules_in_parcel,
     find_nearest_jeju_weather_preset,
 )
 from backend.services.parcel_service import (
     FEATURED_PARCELS,
+    ParcelServiceUnavailableError,
     search_jeju_parcels,
     get_parcel_with_geometry_by_pnu,
 )
 from backend.tools.solar_tools import (
     get_model_validation_benchmark_tool,
+    load_pvdaq_clean_df,
     query_pvdaq_anomalies_and_loss_tool,
     GCP_PROJECT,
     BQ_DATASET,
@@ -300,13 +303,9 @@ def simulate_design(req: PhysicalSimulationRequest) -> PhysicalSimulationRespons
     across 0%, 5%, and 10% curtailment scenarios in <100ms.
     Strictly deterministic - does NOT call any LLM or external network APIs.
     """
-    coords = {
-        "jeju_gyorae": (33.4351, 126.6886, "조천읍 교래리 중산간"),
-        "jeju_haengwon": (33.5574, 126.8090, "구좌읍 행원리 동북부 해안"),
-        "jeju_susan": (33.4467, 126.8803, "성산읍 수산리 동부 내륙")
-    }
-    lat, lon, site_name = coords.get(req.preset_id, coords["jeju_gyorae"])
-    weather_preset_id = req.preset_id
+    resolved_preset_id = req.preset_id if req.preset_id in JEJU_WEATHER_STATIONS else "jeju_gyorae"
+    lat, lon, site_name = JEJU_WEATHER_STATIONS[resolved_preset_id]
+    weather_preset_id = resolved_preset_id
 
     if req.custom_lat is not None and req.custom_lon is not None:
         lat = req.custom_lat
@@ -315,7 +314,7 @@ def simulate_design(req: PhysicalSimulationRequest) -> PhysicalSimulationRespons
         weather_preset_id = nearest["preset_id"]
 
     return _run_simulation_core(
-        preset_id=req.preset_id,
+        preset_id=resolved_preset_id,
         site_name=site_name,
         lat=lat,
         lon=lon,
@@ -343,7 +342,10 @@ def api_search_parcels(
     q: str = Query(..., min_length=1, description="Address/jibun search query (e.g. 교래리, 조천읍 교래리 443)"),
     limit: int = Query(10, ge=1, le=50, description="Maximum number of results to return"),
 ) -> ParcelSearchResponse:
-    rows, used_index = search_jeju_parcels(query=q, limit=limit)
+    try:
+        rows, used_index = search_jeju_parcels(query=q, limit=limit)
+    except ParcelServiceUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
     items = [ParcelSearchItem(**r) for r in rows]
     return ParcelSearchResponse(
         query=q.strip(),
@@ -361,7 +363,10 @@ def api_featured_parcels() -> FeaturedParcelsResponse:
 @app.post("/api/parcels/{pnu}/pack", response_model=ParcelPackResponse, summary="Auto-pack solar modules inside a real Jeju cadastral parcel polygon and simulate Strategy A & B")
 def api_pack_parcel(pnu: str, req: Optional[ParcelPackRequest] = None) -> ParcelPackResponse:
     req = req or ParcelPackRequest()
-    parcel_row = get_parcel_with_geometry_by_pnu(pnu)
+    try:
+        parcel_row = get_parcel_with_geometry_by_pnu(pnu)
+    except ParcelServiceUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
     if not parcel_row or not parcel_row.get("geojson"):
         raise HTTPException(status_code=404, detail=f"Parcel PNU '{pnu}' not found in BigQuery GIS.")
 
@@ -483,12 +488,11 @@ def get_monitor_replay(
     if "error" in summary_data:
         raise HTTPException(status_code=404, detail=summary_data["error"])
 
-    # 2. Read full day's timeseries points from clean Parquet (or BigQuery)
+    # 2. Read full day's timeseries points from cached clean Parquet
     if not PARQUET_CLEAN_PATH.exists():
         raise HTTPException(status_code=500, detail="Verified PVDAQ clean parquet dataset not found.")
 
-    full_df = pd.read_parquet(PARQUET_CLEAN_PATH)
-    full_df["date_str"] = pd.to_datetime(full_df["timestamp_utc"]).dt.strftime("%Y-%m-%d")
+    full_df = load_pvdaq_clean_df()
     df_day = full_df[full_df["date_str"] == target_date].copy()
 
     if len(df_day) == 0:

@@ -13,7 +13,7 @@
 - **Out of Scope**: VWorld live cadastral APIs, real-time external weather/grid APIs, SCADA, transfer learning, login, CI/CD, separate MCP servers, Playwright.
 
 ## 2. Architecture
-- **Frontend**: React, TypeScript, Three.js, React Three Fiber, Drei
+- **Frontend**: React, TypeScript, Leaflet (Canvas), Recharts, Motion (`motion/react`), Tailwind CSS
 - **Backend**: FastAPI, Pydantic, SSE Streaming
 - **Agent/LLM**: Google ADK 2.x Graph Workflow, Vertex AI (`location="global"`, `gemini-3.8-flash`)
 - **Data/ML**: BigQuery, BQML XGBoost, Managed BigQuery MCP (or Python BQ Function Tool)

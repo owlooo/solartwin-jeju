@@ -1,76 +1,95 @@
 # SolarTwin JEJU - API Specifications & Contracts
 
-## Screen 1: 3D Design & Physical Simulation
-**Endpoint**: `POST /api/v1/simulate/physical`
-**Request**:
+실제 운영 중인 FastAPI 백엔드([backend/main.py](../backend/main.py)) 및 Pydantic 스키마([backend/schemas/contracts.py](../backend/schemas/contracts.py)) 기준 API 명세입니다.
+
+---
+
+## 1. Health & Presets
+
+### `GET /api/health`
+서비스 상태, ADK 버전(`2.16.0`), Vertex AI(`gemini-3.8-flash`, `global`), BigQuery(`iceu-548.solartwin_jeju_agy`) 설정을 반환합니다.
+
+### `GET /api/presets`
+대표 3개 제주 프리셋(`jeju_gyorae`, `jeju_haengwon`, `jeju_susan`)과 기본 시장 가정(`smp_krw_per_kwh=137`, `rec_krw_per_rec=73000`, `rec_weight=1.2`, `discount_rate=0.05`, `project_years=20`)을 반환합니다.
+
+---
+
+## 2. Jeju Cadastral Parcels & Irregular Auto-Packing (Phase 5)
+
+### `GET /api/parcels/search?q={query}&limit={limit}`
+BigQuery GIS `jeju_parcels` 테이블에서 `geom` 컬럼을 제외하고 주소를 경량 검색합니다(`SEARCH INDEX` 우선, 부분 문자열은 `CONTAINS_SUBSTR` 폴백; BigQuery 장애 시 대표 3필지 로컬 폴백 또는 `503`).
+
+### `GET /api/parcels/featured`
+검증된 제주 대표 3필지(`5011025929104430000` 교래리 443, `5011025627109050000` 행원리 905, `5013025925102160000` 수산리 216) 목록을 반환합니다.
+
+### `POST /api/parcels/{pnu}/pack`
+**Request (`ParcelPackRequest`)**:
+```json
+{
+  "tilt_deg": 25.0,
+  "azimuth_deg": 180.0,
+  "boundary_setback_m": 1.5
+}
+```
+**Response (`ParcelPackResponse`)**:
+- `parcel`, `parcel_geojson`, `usable_polygon_geojson`, `nearest_weather` (9개 제주 권역 중 최근접 기상/지형음영 매칭)
+- `feasible`, `infeasible_reason`, `is_under_90kw_parcel`, `row_pitch_m`
+- `packing_a` (가성비 실속형 ≤140장 / 87.5kW), `packing_b` (최대 패킹)
+- `simulation_a`, `simulation_b` (`PhysicalSimulationResponse`: 14% 손실·지형 음영·RPS 구간별 REC 가중치·0/5/10% 출력제어 재무 포함)
+
+---
+
+## 3. Deterministic Physical & Financial Simulation
+
+### `POST /api/simulate/design`
+**Request (`PhysicalSimulationRequest`)**:
 ```json
 {
   "preset_id": "jeju_gyorae",
-  "tilt_deg": 25,
-  "azimuth_deg": 180
+  "tilt_deg": 25.0,
+  "azimuth_deg": 180.0,
+  "module_count": 160,
+  "module_watt": 625.0,
+  "inverter_ac_kw": 100.0,
+  "capex_krw": 130000000.0,
+  "annual_opex_krw": 2000000.0,
+  "discount_rate": 0.05,
+  "project_years": 20,
+  "smp_krw_per_kwh": 137.0,
+  "rec_krw_per_rec": 73000.0,
+  "rec_weight": 1.2
 }
 ```
-**Response**:
-```json
-{
-  "annual_generation_kwh": 135000.5,
-  "hourly_generation": [...], // 8760 points
-  "financials": {
-    "npv_krw": 45000000,
-    "irr": 0.085,
-    "payback_years": 8.2
-  },
-  "curtailment_scenarios": {
-    "0%": {"npv": ..., "irr": ...},
-    "5%": {"npv": ..., "irr": ...},
-    "10%": {"npv": ..., "irr": ...}
-  }
-}
-```
+- 9개 제주 권역 ID(`JEJU_WEATHER_STATIONS`) 및 `custom_lat`/`custom_lon` 입력을 모두 지원합니다.
+- LLM 호출 없이 결정론적 `pvlib` + `numpy-financial` 결과를 반환합니다 (`PhysicalSimulationResponse`).
 
-## Screen 2: Real Data vs ML Model Comparison
-**Endpoint**: `POST /api/v1/ml/compare`
-**Request**:
-```json
-{
-  "test_period_start": "2025-01-01T00:00:00Z",
-  "test_period_end": "2025-01-31T23:59:59Z"
-}
-```
-**Response**:
-```json
-{
-  "metrics": {
-    "pvlib_only": {"mae": 15.2, "rmse": 20.1},
-    "pvlib_factor": {"mae": 12.5, "rmse": 16.8},
-    "xgboost_only": {"mae": 10.1, "rmse": 14.2},
-    "hybrid_residual": {"mae": 8.5, "rmse": 11.3}
-  },
-  "version_history": [
-    {"version": "v1", "mae": 10.5},
-    {"version": "v2", "mae": 8.5}
-  ],
-  "timeseries_comparison": [...]
-}
-```
+---
 
-## Screen 3: Agent Diagnostics & Timeline
-**Endpoint**: `POST /api/v1/agent/diagnose` (SSE Streaming)
-**Request**:
-```json
-{
-  "target_date": "2025-01-15",
-  "anomaly_threshold": 0.15
-}
-```
-**Response (SSE Events)**:
+## 4. Empirical ML Model Validation
+
+### `GET /api/models/validation`
+`data/manifests/pvdaq_2107_eval.json` 기반의 미학습 테스트셋(4,800행, `2025-09-01 ~ 2025-12-31`) 평가 결과를 반환합니다 (`MLCompareResponse`).
+- 4가지 모델 + 누적 학습(`pvlib_only`, `pvlib_scaled`, `xgboost_standalone`, `hybrid_v1`, `hybrid_v2`)의 MAE/RMSE/NRMSE 비교
+- `best_model`: `xgboost_standalone` (MAE 26.75 kW, RMSE 41.53 kW)
+- `cumulative_learning_delta`: Hybrid v1 → v2 (`rmse_diff_kw: -1.04`)
+
+---
+
+## 5. Multi-Agent Collaboration Graph (SSE Streaming)
+
+### `POST /api/agents/analyze/stream`
+Google ADK 2.16.0 + Vertex AI(`gemini-3.8-flash`, `location="global"`) 워크플로우를 실행하고 `text/event-stream`으로 스트리밍합니다.
+- **`scenario_a` (메인 UI · 토지주 투자 검토)**: `design_agent` → `ParallelAgent[business_agent, policy_rag_agent]` → `validator`
+- **`scenario_b` (백엔드 확장 · 운영 이상진단)**: `diagnosis_agent` → `ParallelAgent[business_agent, design_agent]` → `validator`
+
+**SSE Payload Format**:
 ```text
-event: tool_call
-data: {"tool": "fetch_weather", "status": "running"}
-
-event: tool_result
-data: {"tool": "fetch_weather", "result": "Cloudy, irradiance 200W/m2"}
-
-event: final_diagnosis
-data: {"diagnosis": "Inverter clipping detected...", "confidence": 0.88}
+data: {"event": "status|tool_call|tool_result|state_update|message|validation|final_report|done", "author": "...", "timestamp": "...", "data": {...}}
 ```
+
+---
+
+## 6. Backend Extension: Historical Telemetry Replay
+
+### `GET /api/monitor/replay?target_date=2025-08-16&limit=96`
+PVDAQ 2107 실측/예측 15분 시계열과 `pvanalytics` 이상 구간(`inverter_offline`, `stale_sensor`, `power_degradation`)을 반환합니다 (`MonitorReplayResponse`). `target_date`는 `YYYY-MM-DD` 형식으로 엄격 검증되며, BigQuery 쿼리는 파라미터 바인딩으로 실행됩니다.

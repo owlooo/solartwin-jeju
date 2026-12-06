@@ -34,7 +34,8 @@ class ValidationReport(BaseModel):
 def validate_agent_execution(
     scenario: str,
     shared_state: Dict[str, Any],
-    agent_texts: List[str]
+    agent_texts: List[str],
+    require_policy_rag: bool = False,
 ) -> ValidationReport:
     """
     Deterministically validates shared state and agent text outputs against engine ground truth.
@@ -93,8 +94,8 @@ def validate_agent_execution(
                 detail="Increasing curtailment rate must monotonically decrease project NPV."
             ))
 
-        # Check 5: Policy RAG Grounding (if policy_rag_agent executed)
-        if "policy_result" in shared_state:
+        # Check 5: Policy RAG Grounding (required when require_policy_rag=True or when policy_result is present)
+        if require_policy_rag or "policy_result" in shared_state:
             policy_res = shared_state.get("policy_result", {})
             docs = policy_res.get("matched_documents", []) if isinstance(policy_res, dict) else []
             has_grounded_sources = len(docs) > 0 and all(
@@ -106,6 +107,17 @@ def validate_agent_execution(
                 expected_value=">= 1 cited Jeju/RPS policy document",
                 actual_value=f"{len(docs)} documents matched",
                 detail="Policy RAG Agent must retrieve and cite verified Jeju regulatory/RPS documents."
+            ))
+
+        # Check 6: Readable Formatting Integrity (no raw LaTeX tokens in investor report text)
+        if combined_text.strip():
+            has_no_raw_latex = re.search(r"\$\$|\\frac\{|\\text\{", combined_text) is None
+            checks.append(ValidationCheckResult(
+                check_name="Readable Formatting Integrity",
+                passed=has_no_raw_latex,
+                expected_value="Plain Korean & Markdown without raw LaTeX syntax",
+                actual_value="Clean Markdown" if has_no_raw_latex else "Raw LaTeX syntax detected",
+                detail="Report text must remain readable without unrendered $$/\\frac{/\\text{ tokens."
             ))
 
     elif scenario == "scenario_b":

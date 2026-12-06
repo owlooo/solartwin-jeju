@@ -455,7 +455,8 @@ async def stream_agent_workflow(
     validation_report = validate_agent_execution(
         scenario=scenario,
         shared_state=shared_state,
-        agent_texts=collected_agent_messages
+        agent_texts=collected_agent_messages,
+        require_policy_rag=(scenario == "scenario_a"),
     )
 
     yield format_sse("validation", "validator", validation_report.model_dump())

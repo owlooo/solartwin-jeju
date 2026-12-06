@@ -165,7 +165,7 @@ export const RiskReportView: React.FC<RiskReportViewProps> = ({ onBack }) => {
           );
           setReportStep('completed');
         }
-        if (event.event_type === 'complete') {
+        if (event.event_type === 'done' || event.event_type === 'complete') {
           setAgentRunning(false);
         }
       },

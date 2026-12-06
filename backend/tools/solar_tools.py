@@ -7,6 +7,7 @@ Strictly NO mock data: queries real BigQuery dataset or genuine local Parquet sn
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Dict, Any, Optional, List
 
@@ -49,6 +50,21 @@ if "GOOGLE_APPLICATION_CREDENTIALS" not in os.environ:
             os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(adc_path)
     except Exception:
         pass
+
+_PVDAQ_CLEAN_DF: Optional[pd.DataFrame] = None
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def load_pvdaq_clean_df() -> pd.DataFrame:
+    """Loads and caches the verified PVDAQ 2107 clean Parquet dataset with precomputed UTC date_str."""
+    global _PVDAQ_CLEAN_DF
+    if _PVDAQ_CLEAN_DF is None:
+        if not PARQUET_CLEAN_PATH.exists():
+            raise FileNotFoundError(f"Verified PVDAQ clean parquet dataset not found at {PARQUET_CLEAN_PATH}")
+        df = pd.read_parquet(PARQUET_CLEAN_PATH)
+        df["date_str"] = pd.to_datetime(df["timestamp_utc"]).dt.strftime("%Y-%m-%d")
+        _PVDAQ_CLEAN_DF = df
+    return _PVDAQ_CLEAN_DF
 
 
 def simulate_jeju_design_tool(
@@ -232,10 +248,17 @@ def query_pvdaq_anomalies_and_loss_tool(
         target_date: Date to inspect in 'YYYY-MM-DD' format (e.g. '2025-08-16' or '2024-10-18')
         anomaly_threshold: Residual deviation threshold fraction (default 0.15 = 15%)
     """
+    if not _DATE_RE.fullmatch(target_date or ""):
+        return {
+            "error": f"Invalid target_date format: '{target_date}'. Expected YYYY-MM-DD.",
+            "target_date": target_date,
+            "data_source": "Validation",
+        }
+
     df_day = None
     source_used = "BigQuery"
     
-    # 1. Try BigQuery query
+    # 1. Try BigQuery query (strictly parameterized)
     try:
         from google.cloud import bigquery
         client = bigquery.Client(project=GCP_PROJECT)
@@ -254,10 +277,13 @@ def query_pvdaq_anomalies_and_loss_tool(
                 flag_inverter_offline,
                 residual_kw
             FROM `{BQ_TABLE}`
-            WHERE DATE(timestamp_utc) = '{target_date}'
+            WHERE DATE(timestamp_utc) = DATE(@target_date)
             ORDER BY timestamp_utc
         """
-        query_job = client.query(query)
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[bigquery.ScalarQueryParameter("target_date", "STRING", target_date)]
+        )
+        query_job = client.query(query, job_config=job_config)
         df_day = query_job.to_dataframe()
         if len(df_day) == 0:
             logger.warning(f"BigQuery returned 0 rows for {target_date}, checking local parquet.")
@@ -270,8 +296,7 @@ def query_pvdaq_anomalies_and_loss_tool(
     if df_day is None or len(df_day) == 0:
         source_used = "LocalParquet"
         if PARQUET_CLEAN_PATH.exists():
-            full_df = pd.read_parquet(PARQUET_CLEAN_PATH)
-            full_df["date_str"] = pd.to_datetime(full_df["timestamp_utc"]).dt.strftime("%Y-%m-%d")
+            full_df = load_pvdaq_clean_df()
             df_day = full_df[full_df["date_str"] == target_date].copy()
         else:
             raise FileNotFoundError(f"Neither BigQuery nor {PARQUET_CLEAN_PATH} available.")

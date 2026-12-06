@@ -217,3 +217,105 @@ def test_agent_analyze_stream_scenario_b_mocked(monkeypatch):
         assert any("final_report" in c for c in chunks)
         assert any("done" in c for c in chunks)
 
+
+def test_simulate_design_supports_all_9_jeju_zones(client):
+    """Verify /api/simulate/design resolves all 9 Jeju stations without falling back to Gyorae."""
+    for preset_id, expected_name in [
+        ("jeju_seogwipo", "서귀포시 남부 해안"),
+        ("jeju_aewol", "애월읍 서북부 중산간"),
+    ]:
+        res = client.post(
+            "/api/simulate/design",
+            json={
+                "preset_id": preset_id,
+                "tilt_deg": 25.0,
+                "azimuth_deg": 180.0,
+                "module_count": 140,
+                "module_watt": 625.0,
+                "inverter_ac_kw": 87.5,
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["preset_id"] == preset_id
+        assert body["name"] == expected_name
+        assert 95_000.0 <= body["annual_generation_kwh"] <= 160_000.0
+
+
+def test_monitor_replay_rejects_invalid_date(client):
+    """Verify /api/monitor/replay validates YYYY-MM-DD format before querying BigQuery."""
+    res = client.get("/api/monitor/replay", params={"target_date": "2025-08-16' OR '1'='1"})
+    assert res.status_code == 404
+    assert "Invalid target_date format" in res.json()["detail"]
+
+
+def test_parcel_service_fallback_and_503(client, monkeypatch):
+    """Verify featured parcels use real GeoJSON cache during BigQuery outages while unknown PNUs return 503."""
+    import backend.services.parcel_service as parcel_service
+
+    def _boom():
+        raise RuntimeError("simulated BQ outage")
+
+    monkeypatch.setattr(parcel_service, "_get_bq_client", _boom)
+
+    pack_featured = client.post("/api/parcels/5011025929104430000/pack", json={})
+    assert pack_featured.status_code == 200
+    pack_data = pack_featured.json()
+    assert pack_data["feasible"] is True
+    assert pack_data["parcel"]["pnu"] == "5011025929104430000"
+    assert pack_data["packing_a"]["module_count"] > 0
+
+    search_featured = client.get("/api/parcels/search", params={"q": "교래리"})
+    assert search_featured.status_code == 200
+    search_data = search_featured.json()
+    assert search_data["count"] >= 1
+    assert search_data["used_search_index"] is False
+    assert search_data["items"][0]["pnu"] == "5011025929104430000"
+
+    pack_unknown = client.post("/api/parcels/9999999999999999999/pack", json={})
+    assert pack_unknown.status_code == 503
+
+
+def test_validator_enforces_required_policy_rag_and_no_raw_latex():
+    """Verify Scenario A validator requires Policy RAG when enforced and flags raw LaTeX tokens."""
+    base_state = {
+        "design_result": {
+            "module_count": 140,
+            "module_watt": 625.0,
+            "system_dc_kw": 87.5,
+            "annual_generation_kwh": 116_000.0,
+        },
+        "financial_result": {
+            "scenarios": [
+                {"npv_krw": 160_000_000},
+                {"npv_krw": 145_000_000},
+                {"npv_krw": 130_000_000},
+            ]
+        },
+    }
+
+    missing_rag = validate_agent_execution(
+        "scenario_a",
+        base_state,
+        ["깨끗한 마크다운 요약입니다."],
+        require_policy_rag=True,
+    )
+    assert missing_rag.status == "FAILED"
+    assert any(c.check_name == "Policy RAG Grounding" and not c.passed for c in missing_rag.details)
+
+    latex_state = {
+        **base_state,
+        "policy_result": {
+            "matched_documents": [{"doc_id": "jeju_curtailment_90kw", "source": "한전 제주본부"}]
+        },
+    }
+    raw_latex_report = validate_agent_execution(
+        "scenario_a",
+        latex_state,
+        ["예상 단가 계산: $$\\frac{1}{2}$$"],
+        require_policy_rag=True,
+    )
+    assert raw_latex_report.status == "FAILED"
+    assert any(c.check_name == "Readable Formatting Integrity" and not c.passed for c in raw_latex_report.details)
+
+

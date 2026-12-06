@@ -620,12 +620,6 @@ export const ConversationalFlowView: React.FC = () => {
                 다른 주소 찾기
               </button>
             )}
-            <a
-              href="/?legacy=1"
-              className="text-slate-400 hover:text-slate-700 transition-colors whitespace-nowrap hidden sm:inline"
-            >
-              기존 화면
-            </a>
           </div>
         </div>
       </header>
