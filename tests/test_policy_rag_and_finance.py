@@ -16,6 +16,8 @@ from backend.tools.policy_rag import search_jeju_solar_policy_rag_tool
 
 def test_rps_tiered_and_forest_rec_weights():
     assert compute_jeju_rps_rec_weight(87.5, "전") == 1.2
+    assert compute_jeju_rps_rec_weight(96.25, "전") == 1.2
+    assert compute_jeju_rps_rec_weight(99.9, "답") == 1.2
     assert compute_jeju_rps_rec_weight(100.0, "답") == 1.2
     # (100 * 1.2 + 122.5 * 1.0) / 222.5 = 242.5 / 222.5 = 1.0899
     assert compute_jeju_rps_rec_weight(222.5, "전") == pytest.approx(1.0899, abs=1e-4)

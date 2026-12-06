@@ -34,7 +34,7 @@ BigQuery GIS `jeju_parcels` 테이블에서 `geom` 컬럼을 제외하고 주소
 **Response (`ParcelPackResponse`)**:
 - `parcel`, `parcel_geojson`, `usable_polygon_geojson`, `nearest_weather` (9개 제주 권역 중 최근접 기상/지형음영 매칭)
 - `feasible`, `infeasible_reason`, `is_under_100kw_parcel`, `row_pitch_m`
-- `packing_a` (소규모 효율형 ≤160장 / 100.0kW DC · 16직렬×10스트링 · 100kW×1대 인버터 · 100kW 이하 우대), `packing_b` (최대 수익형 · 2L 어레이 및 스트링 정렬 + 20kW+ LTE 원격제어 ~200만 원 + >100kW 수전·안전관리 증분 반영)
+- `packing_a` (소규모 효율형 ≤154장 / 96.25kW DC · 14직렬×11스트링 · 100kW×1대 인버터 · 100kW 미만 우대 및 +3% 출력공차 안전마진), `packing_b` (최대 수익형 · 2L 어레이 및 스트링 정렬 + 20kW+ LTE 원격제어 ~200만 원 + ≥100kW 수전·안전관리 증분 반영)
 - `simulation_a`, `simulation_b` (`PhysicalSimulationResponse`: 14% 손실·지형 음영·RPS 구간별 REC 가중치·0/5/10% 출력제어 재무 포함)
 
 ---
@@ -48,7 +48,7 @@ BigQuery GIS `jeju_parcels` 테이블에서 `geom` 컬럼을 제외하고 주소
   "preset_id": "jeju_gyorae",
   "tilt_deg": 25.0,
   "azimuth_deg": 180.0,
-  "module_count": 160,
+  "module_count": 154,
   "module_watt": 625.0,
   "inverter_ac_kw": 100.0,
   "capex_krw": 130000000.0,

@@ -71,7 +71,7 @@ def simulate_jeju_design_tool(
     preset_id: str = "jeju_gyorae",
     tilt_deg: float = 25.0,
     azimuth_deg: float = 180.0,
-    module_count: int = 160,
+    module_count: int = 154,
     module_watt: float = 625.0,
     inverter_ac_kw: float = 100.0,
     custom_lat: Optional[float] = None,
@@ -87,7 +87,7 @@ def simulate_jeju_design_tool(
         preset_id: Site preset ID ('jeju_gyorae', 'jeju_haengwon', 'jeju_susan', etc.)
         tilt_deg: Panel tilt angle in degrees (0 to 90)
         azimuth_deg: Panel azimuth angle (180 = South)
-        module_count: Number of solar panels (e.g. 160)
+        module_count: Number of solar panels (e.g. 154)
         module_watt: Watt-peak per panel (e.g. 625 W)
         inverter_ac_kw: Inverter AC rated capacity in kW (e.g. 100 kW)
         custom_lat: Optional exact parcel centroid latitude (EPSG:4326)
@@ -168,7 +168,7 @@ def simulate_jeju_design_tool(
 
 def analyze_jeju_financial_feasibility_tool(
     annual_unconstrained_generation_kwh: float,
-    module_count: int = 160,
+    module_count: int = 154,
     module_watt: float = 625.0,
     capex_krw: float = 130_000_000.0,
     annual_opex_krw: float = 2_000_000.0,

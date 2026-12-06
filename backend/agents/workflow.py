@@ -330,7 +330,7 @@ async def stream_agent_workflow(
             preset_id = params.get("preset_id", "jeju_gyorae")
             tilt_deg = params.get("tilt_deg", 25.0)
             azimuth_deg = params.get("azimuth_deg", 180.0)
-            module_count = params.get("module_count", 160)
+            module_count = params.get("module_count", 154)
             module_watt = params.get("module_watt", 625.0)
             inverter_ac_kw = params.get("inverter_ac_kw", 100.0)
             capex = params.get("capex_krw", 130_000_000.0)
@@ -546,7 +546,7 @@ async def stream_agent_workflow(
                 preset_id=params.get("preset_id", "jeju_gyorae"),
                 tilt_deg=params.get("tilt_deg", 25.0),
                 azimuth_deg=params.get("azimuth_deg", 180.0),
-                module_count=params.get("module_count", 160),
+                module_count=params.get("module_count", 154),
                 module_watt=params.get("module_watt", 625.0),
                 inverter_ac_kw=params.get("inverter_ac_kw", 100.0),
                 custom_lat=custom_lat,
@@ -557,7 +557,7 @@ async def stream_agent_workflow(
             
             f_res = analyze_jeju_financial_feasibility_tool(
                 annual_unconstrained_generation_kwh=d_res["annual_generation_kwh"],
-                module_count=params.get("module_count", 160),
+                module_count=params.get("module_count", 154),
                 module_watt=params.get("module_watt", 625.0),
                 capex_krw=params.get("capex_krw", 130_000_000.0),
                 annual_opex_krw=params.get("annual_opex_krw", 2_000_000.0),

@@ -57,7 +57,7 @@ def validate_agent_execution(
 
         # Check 2: DC Capacity match (module_count * module_watt / 1000)
         if has_design:
-            m_count = design_res.get("module_count", 160)
+            m_count = design_res.get("module_count", 154)
             m_watt = design_res.get("module_watt", 625.0)
             expected_dc_kw = (m_count * m_watt) / 1000.0
             actual_dc_kw = design_res.get("system_dc_kw", 0.0)

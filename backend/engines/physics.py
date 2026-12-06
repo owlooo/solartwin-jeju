@@ -126,7 +126,7 @@ def simulate_jeju_preset_system(
         lat, lon: Geographic coordinates
         tilt_deg: Surface tilt in degrees (default 25)
         azimuth_deg: Surface azimuth in degrees (default 180 = South)
-        module_count: Number of modules (e.g. 160)
+        module_count: Number of modules (e.g. 154)
         module_watt: Watt peak per module (e.g. 625 W)
         inverter_ac_kw: Inverter AC capacity in kW (e.g. 100 kW)
         weather_df: Hourly DataFrame with DatetimeIndex containing:

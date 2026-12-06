@@ -380,7 +380,7 @@ export const ConversationalFlowView: React.FC = () => {
         strategy_label: isUnder100
           ? '소형 필지 최적 구성'
           : effectiveStrategy === 'strategy_a'
-          ? '소규모 효율형 (100kW 이하 우대)'
+          ? '소규모 효율형 (100kW 미만 우대)'
           : '최대 수익형 (필지 전체 활용)',
       },
       (event) => {
@@ -865,11 +865,11 @@ export const ConversationalFlowView: React.FC = () => {
                       {isUnder100 ? (
                         <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-4 space-y-1.5">
                           <div className="text-sm font-bold text-[#111827]">
-                            100kW 이하 소규모 우대 구간으로 깔끔하게 설치할 수 있어요
+                            100kW 미만 소규모 우대 구간으로 깔끔하게 설치할 수 있어요
                           </div>
                           <p className="text-xs text-slate-600 leading-relaxed">
                             최대 배치 규모가 {packingB.dc_capacity_kw}kW({packingB.module_count}장)로
-                            100kW 이하 우대 가중치(1.2) 구간 안에 들어가며, 2027.01 시행 LTE 원격제어(20kW 이상·약 200만 원)가 초기 투자비에 현실 반영되었습니다.
+                            100kW 미만 우대 가중치(1.2) 구간 안에 들어가며, 2027.01 시행 LTE 원격제어(20kW 이상·약 200만 원)가 초기 투자비에 현실 반영되었습니다.
                           </p>
                         </div>
                       ) : (
@@ -880,7 +880,7 @@ export const ConversationalFlowView: React.FC = () => {
                                 {
                                   id: 'strategy_a' as const,
                                   title: '소규모 효율형',
-                                  sub: `100kW 이하 우대 · ${packingA.module_count}장 (${packingA.dc_capacity_kw}kW)`,
+                                  sub: `100kW 미만 우대 · ${packingA.module_count}장 (${packingA.dc_capacity_kw}kW)`,
                                 },
                                 {
                                   id: 'strategy_b' as const,
@@ -940,7 +940,7 @@ export const ConversationalFlowView: React.FC = () => {
                                   <strong className="text-[#111827]">
                                     소규모 효율형을 고르셨어요.
                                   </strong>{' '}
-                                  100kW 이하 소규모 우대 구간({packingA.dc_capacity_kw}kW)을 유지해 100kW 초과 시 발생하는 수전설비·안전관리 초기 증분과 자부담을 줄이고, 전체 부지의{' '}
+                                  모듈 출력 공차를 감안해 100kW 미만 우대 구간({packingA.dc_capacity_kw}kW) 안에 안전하게 맞춰 수전설비·안전관리 초기 증분과 자부담을 줄이고, 전체 부지의{' '}
                                   <strong className="text-[#111827] tabular-nums">
                                     {packingA.occupied_area_pct}% (약 {sqmToPyeong(packingA.occupied_area_sqm)}평)
                                   </strong>
@@ -951,7 +951,7 @@ export const ConversationalFlowView: React.FC = () => {
                                   <strong className="text-[#111827]">
                                     최대 수익형을 고르셨어요.
                                   </strong>{' '}
-                                  100kW를 넘으면 수전설비·안전관리 증분과 2027년 계약시장 입찰·출력제어 리스크가 커지지만,
+                                  100kW 이상이면 수전설비·안전관리 증분과 2027년 계약시장 입찰·출력제어 리스크가 커지지만,
                                   땅 모양에 맞춰{' '}
                                   <strong className="text-[#111827] tabular-nums">
                                     {packingB.module_count}장

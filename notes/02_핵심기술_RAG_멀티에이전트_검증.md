@@ -53,8 +53,8 @@ flowchart LR
 | 엔진 | 주요 로직 |
 | --- | --- |
 | **물리 엔진** ([physics.py](file:///c:/Users/이도훈/Desktop/googleAIBootCamp/test1/backend/engines/physics.py)) | `pvlib` Perez 일사량 전치 + Faiman 셀 온도 + 지형 음영(태양 고도 < 지평선 고도 시 직달일사 DNI=0 차단) + 시스템 손실 14% 반영 |
-| **패킹 엔진** ([parcel_packing.py](file:///c:/Users/이도훈/Desktop/googleAIBootCamp/test1/backend/engines/parcel_packing.py)) | `EPSG:4326 → EPSG:5186` 변환, 경계 이격 `buffer(-setback)`, 동지 남중고도(33.11°) 열간 거리 산출, 625W(`1.134m × 2.278m`) 모듈을 **가로 2단(2L) 수평 어레이**로 `shapely.contains` 엄격 포함 및 인버터 스트링 직병렬·표준 인버터 용량 정렬. **Strategy A(≤160장, 100.0kW DC · 16직렬×10스트링 · 100kW×1대)** vs **Strategy B(최대 패킹)** 생성, 2027.01 시행 20kW+ LTE 원격제어(~200만 원) 및 100kW 초과 수전설비·안전관리 증분 반영 |
-| **재무 엔진** ([finance.py](file:///c:/Users/이도훈/Desktop/googleAIBootCamp/test1/backend/engines/finance.py)) | `numpy-financial` 기반 20년 현금흐름(연 0.5% 열화), **20년 누적 순이익과 NPV(5%) 분리**, SMP+REC vs 고정계약 이중계산 차단, 한국 RPS 용량 구간별(≤100kW `1.2` / 100~3,000kW `1.0` / >3,000kW `0.8`, 임야 `0.5`) REC 가중치 및 0%/5%/10% 출력제어 시나리오 계산 |
+| **패킹 엔진** ([parcel_packing.py](file:///c:/Users/이도훈/Desktop/googleAIBootCamp/test1/backend/engines/parcel_packing.py)) | `EPSG:4326 → EPSG:5186` 변환, 경계 이격 `buffer(-setback)`, 동지 남중고도(33.11°) 열간 거리 산출, 625W(`1.134m × 2.278m`) 모듈을 **가로 2단(2L) 수평 어레이**로 `shapely.contains` 엄격 포함 및 인버터 스트링 직병렬·표준 인버터 용량 정렬. **Strategy A(≤154장, 96.25kW DC · 14직렬×11스트링 · 100kW×1대 · 100kW 미만 안전마진)** vs **Strategy B(최대 패킹)** 생성, 2027.01 시행 20kW+ LTE 원격제어(~200만 원) 및 ≥100kW 수전·안전관리 증분 반영 |
+| **재무 엔진** ([finance.py](file:///c:/Users/이도훈/Desktop/googleAIBootCamp/test1/backend/engines/finance.py)) | `numpy-financial` 기반 20년 현금흐름(연 0.5% 열화), **20년 누적 순이익과 NPV(5%) 분리**, SMP+REC vs 고정계약 이중계산 차단, 한국 RPS 용량 구간별(<100kW `1.2` / 100~3,000kW `1.0` / >3,000kW `0.8`, 임야 `0.5`) REC 가중치 및 0%/5%/10% 출력제어 시나리오 계산 |
 
 ---
 

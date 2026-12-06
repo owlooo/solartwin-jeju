@@ -77,7 +77,7 @@ def evaluate_transition_warnings(
 def retrieve_jeju_policies(
     query: str,
     jimok: str = "",
-    dc_capacity_kw: float = 100.0,
+    dc_capacity_kw: float = 96.25,
     top_k: int = 4,
 ) -> List[Dict[str, Any]]:
     """
@@ -119,7 +119,7 @@ def retrieve_jeju_policies(
         if dc_capacity_kw >= 90.0:
             if doc_id in ("jeju_curtailment_90kw", "jeju_re_bidding_market"):
                 score += 4.5
-            if dc_capacity_kw > 100.0 and doc_id == "rps_rec_weight_tiers":
+            if dc_capacity_kw >= 100.0 and doc_id == "rps_rec_weight_tiers":
                 score += 4.0
         else:
             if doc_id in ("jeju_curtailment_90kw", "rps_rec_weight_tiers"):
@@ -158,7 +158,7 @@ def retrieve_jeju_policies(
 def search_jeju_solar_policy_rag_tool(
     query: str = "제주 태양광 출력제어 20kW 원격제어 RPS 폐지 계약시장 REC 가중치 인허가",
     jimok: str = "",
-    dc_capacity_kw: float = 100.0,
+    dc_capacity_kw: float = 96.25,
     parcel_address: str = "",
     tool_context: Optional[ToolContext] = None,
 ) -> Dict[str, Any]:
@@ -182,7 +182,7 @@ def search_jeju_solar_policy_rag_tool(
     rec_weight = compute_jeju_rps_rec_weight(dc_capacity_kw, jimok or None)
     requires_curtailment_control = dc_capacity_kw >= 20.0
     requires_curtailment_control_legacy_90kw = dc_capacity_kw >= 90.0
-    exceeds_100kw_small_tier = dc_capacity_kw > 100.0
+    exceeds_100kw_small_tier = dc_capacity_kw >= 100.0
     transition_warnings = evaluate_transition_warnings(matched)
 
     citations: Dict[str, Dict[str, Any]] = {

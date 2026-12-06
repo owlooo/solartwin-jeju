@@ -110,15 +110,15 @@ def compute_jeju_rps_rec_weight(dc_capacity_kw: float, jimok: Optional[str] = No
     """
     Computes Korea RPS REC weight by land category and capacity tier (MOTIE RPS notice):
     - Forest land ('임' / 임야): 0.5
-    - Ordinary land <= 100 kW: 1.2
-    - Ordinary land 100 kW < cap <= 3,000 kW: capacity-weighted average of 1.2 (first 100kW) + 1.0 (excess)
+    - Ordinary land < 100 kW ('100kW 미만'): 1.2
+    - Ordinary land 100 kW <= cap <= 3,000 kW: capacity-weighted average of 1.2 (first 100kW) + 1.0 (excess)
     - Ordinary land > 3,000 kW: weighted average including 0.8 above 3,000 kW
     """
     if dc_capacity_kw <= 0:
         return 1.2
     if jimok and "임" in jimok:
         return 0.5
-    if dc_capacity_kw <= 100.0:
+    if dc_capacity_kw < 100.0:
         return 1.2
     if dc_capacity_kw <= 3000.0:
         weighted = (100.0 * 1.2 + (dc_capacity_kw - 100.0) * 1.0) / dc_capacity_kw

@@ -114,7 +114,7 @@ interface JudgmentRow {
 }
 
 function buildJudgmentMatrix(dcKw: number, jimok: string, siteName: string): JudgmentRow[] {
-  const exceeds100 = dcKw > 100.0;
+  const exceeds100 = dcKw >= 100.0;
   const requiresTelemetry20 = dcKw >= 20.0;
   const jimokClean = (jimok || '').trim();
   const isForest = jimokClean.includes('임');
@@ -151,8 +151,8 @@ function buildJudgmentMatrix(dcKw: number, jimok: string, siteName: string): Jud
       badge: exceeds100 ? '주의' : '양호',
       tone: exceeds100 ? 'amber' : 'emerald',
       reason: exceeds100
-        ? `DC ${dcKw.toFixed(1)}kW로 100kW를 초과해 변압기·안전관리자 비용과 복합 REC 가중치 희석이 발생합니다.`
-        : `DC ${dcKw.toFixed(1)}kW로 100kW 이하 우대 구간에 들어가 REC 1.2 유지 및 수배전 설비비 절감이 가능합니다.`,
+        ? `DC ${dcKw.toFixed(1)}kW로 100kW 이상 구간에 해당해 변압기·안전관리자 비용과 복합 REC 가중치 희석이 발생합니다.`
+        : `DC ${dcKw.toFixed(1)}kW로 100kW 미만 우대 구간에 들어가 REC 1.2 유지 및 수배전 설비비 절감이 가능합니다.`,
       org: '한국에너지공단 · 전기안전공사',
     },
     {
@@ -1309,7 +1309,7 @@ export const ReportPageView: React.FC<ReportPageViewProps> = ({
                       </div>
                       <div className="text-[11px] text-slate-500 tabular-nums">
                         {dcKw >= 20 ? 'LTE 원격제어 설비 포함' : '소규모 기본 설비'}
-                        {dcKw > 100 ? ' · 수배전 포함' : ''}
+                        {dcKw >= 100 ? ' · 수배전 포함' : ''}
                       </div>
                     </div>
 
