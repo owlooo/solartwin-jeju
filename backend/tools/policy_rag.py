@@ -77,7 +77,7 @@ def evaluate_transition_warnings(
 def retrieve_jeju_policies(
     query: str,
     jimok: str = "",
-    dc_capacity_kw: float = 87.5,
+    dc_capacity_kw: float = 100.0,
     top_k: int = 4,
 ) -> List[Dict[str, Any]]:
     """
@@ -158,7 +158,7 @@ def retrieve_jeju_policies(
 def search_jeju_solar_policy_rag_tool(
     query: str = "제주 태양광 출력제어 20kW 원격제어 RPS 폐지 계약시장 REC 가중치 인허가",
     jimok: str = "",
-    dc_capacity_kw: float = 87.5,
+    dc_capacity_kw: float = 100.0,
     parcel_address: str = "",
     tool_context: Optional[ToolContext] = None,
 ) -> Dict[str, Any]:

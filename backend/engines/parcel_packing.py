@@ -5,7 +5,7 @@ Performs deterministic solar module layout inside arbitrary Jeju cadastral polyg
   2. Applies negative boundary setback buffer (default 1.5m)
   3. Computes 625W module (1.134m x 2.278m) row pitch from tilt angle and Jeju winter solstice shading
   4. Generates oriented candidate grid and selects modules strictly contained inside usable_polygon
-  5. Produces Strategy B (Max Packing) & Strategy A (<= 140 modules, < 90kW regulation-safe)
+  5. Produces Strategy B (Max Packing) & Strategy A (<= 160 modules, <= 100kW small-scale preferred tier)
      plus realistic tiered CAPEX/OPEX cost estimation and nearest PVGIS weather preset matching.
 """
 
@@ -33,7 +33,7 @@ JEJU_REF_LAT_DEG = 33.45
 WINTER_SOLSTICE_DECL_DEG = -23.44
 WINTER_SOLSTICE_ALT_DEG = 90.0 - JEJU_REF_LAT_DEG + WINTER_SOLSTICE_DECL_DEG  # 33.11 deg
 
-STRATEGY_A_MAX_MODULES = 140  # 140 * 625W = 87.5 kW DC (< 90 kW threshold)
+STRATEGY_A_MAX_MODULES = 160  # 160 * 625W = 100.0 kW DC (16S x 10P, <= 100 kW small-scale preferred tier)
 MAX_GRID_CANDIDATES = 12_000  # Safety guard against huge mountain/forest parcels
 
 # Cached pyproj transformers
@@ -349,7 +349,7 @@ def pack_solar_modules_in_parcel(
 ) -> Dict[str, Any]:
     """
     Packs 625W solar modules inside an irregular EPSG:4326 GeoJSON parcel polygon.
-    Returns deterministic Strategy A (<= 140 modules, < 90kW) and Strategy B (Max Packing)
+    Returns deterministic Strategy A (<= 160 modules, <= 100kW) and Strategy B (Max Packing)
     layouts with EPSG:4326 GeoJSON geometries and land-use / cost breakdowns.
     """
     geom_4326 = shape(geojson_geom)
@@ -374,7 +374,7 @@ def pack_solar_modules_in_parcel(
             "tilt_deg": tilt_deg,
             "azimuth_deg": azimuth_deg,
             "row_pitch_m": pitch["row_pitch_m"],
-            "is_under_90kw_parcel": True,
+            "is_under_100kw_parcel": True,
             "usable_polygon_geojson": {"type": "Polygon", "coordinates": []},
             "strategy_a": None,
             "strategy_b": None,
@@ -446,7 +446,7 @@ def pack_solar_modules_in_parcel(
             "tilt_deg": tilt_deg,
             "azimuth_deg": azimuth_deg,
             "row_pitch_m": pitch["row_pitch_m"],
-            "is_under_90kw_parcel": True,
+            "is_under_100kw_parcel": True,
             "usable_polygon_geojson": _geom_to_geojson_4326(usable_polygon),
             "strategy_a": None,
             "strategy_b": None,
@@ -462,11 +462,11 @@ def pack_solar_modules_in_parcel(
     str_b = align_modules_to_inverter_strings(len(packed_5186))
     strat_b_rects = packed_5186[: str_b["aligned_module_count"]]
 
-    # Strategy A: Up to 140 modules (87.5 kW DC <= 100 kW small-scale preferred tier) aligned cleanly
+    # Strategy A: Up to 160 modules (100.0 kW DC, 16S x 10P, <= 100 kW small-scale preferred tier) aligned cleanly
     raw_a_count = min(len(packed_5186), strategy_a_max_modules)
     str_a = align_modules_to_inverter_strings(raw_a_count)
     strat_a_rects = packed_5186[: str_a["aligned_module_count"]]
-    is_under_90kw_parcel = len(strat_b_rects) <= strategy_a_max_modules
+    is_under_100kw_parcel = len(strat_b_rects) <= strategy_a_max_modules
 
     eff_area = pitch["effective_area_per_module_sqm"]
     strategy_b = _build_strategy_summary(
@@ -486,7 +486,7 @@ def pack_solar_modules_in_parcel(
         "azimuth_deg": azimuth_deg,
         "row_pitch_m": pitch["row_pitch_m"],
         "effective_area_per_module_sqm": eff_area,
-        "is_under_90kw_parcel": is_under_90kw_parcel,
+        "is_under_100kw_parcel": is_under_100kw_parcel,
         "truncated_grid": truncated_grid,
         "usable_polygon_geojson": _geom_to_geojson_4326(usable_polygon),
         "strategy_a": strategy_a,

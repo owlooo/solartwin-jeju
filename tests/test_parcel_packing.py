@@ -3,9 +3,9 @@ SolarTwin JEJU - Phase 5-1 Unit Tests for Irregular Parcel Auto-Packing & Weathe
 Validates:
 1. Irregular L-shaped / polygonal parcel auto-packing (modules strictly inside usable polygon)
 2. Narrow/tiny parcel 0-module defense (returns feasible=False cleanly, never crashes/422)
-3. Strategy A 140-module (< 90kW) cap & Strategy B full packing & idle land ratio delta
-4. Small parcel (<= 140 modules) sets is_under_90kw_parcel=True
-5. Tiered realistic CAPEX/OPEX cost differentiation across 90kW threshold
+3. Strategy A 160-module (<= 100kW) cap & Strategy B full packing & idle land ratio delta
+4. Small parcel (<= 160 modules) sets is_under_100kw_parcel=True
+5. Tiered realistic CAPEX/OPEX cost differentiation across 20kW and 100kW thresholds
 6. Nearest Jeju PVGIS weather station Haversine matching
 """
 
@@ -39,8 +39,8 @@ def _poly_5186_to_geojson_4326(coords_m):
 def test_irregular_polygon_packing_and_strategy_a_cap():
     """
     L-shaped ~2,400 sqm Jeju parcel (near Gyorae in EPSG:5186):
-    - Should pack > 140 modules in Strategy B
-    - Strategy A must be capped at 140 modules (87.5 kW DC)
+    - Should pack > 160 modules in Strategy B
+    - Strategy A must be capped at 160 modules (100.0 kW DC)
     - Strategy A must leave more idle land than Strategy B
     - All returned GeoJSON module rectangles must be valid EPSG:4326 coordinates in Jeju
     """
@@ -62,20 +62,23 @@ def test_irregular_polygon_packing_and_strategy_a_cap():
     assert res["feasible"] is True
     assert res["infeasible_reason"] is None
     assert 2350.0 <= res["parcel_area_sqm"] <= 2450.0
-    assert res["is_under_90kw_parcel"] is False
+    assert res["is_under_100kw_parcel"] is False
 
     strat_a = res["strategy_a"]
     strat_b = res["strategy_b"]
     assert strat_a is not None and strat_b is not None
 
-    # Strategy A capped strictly at 140 modules (87.5 kW DC <= 100 kW small-scale preferred tier)
+    # Strategy A capped strictly at 160 modules (100.0 kW DC, 16S x 10P, <= 100 kW small-scale preferred tier)
     assert strat_a["module_count"] == STRATEGY_A_MAX_MODULES
-    assert strat_a["dc_capacity_kw"] == 87.5
+    assert strat_a["dc_capacity_kw"] == 100.0
+    assert strat_a["string_spec_label"] == "16직렬 × 10스트링"
+    assert strat_a["trimmed_orphan_modules"] == 0
+    assert strat_a["inverter_spec_label"] == "100kW × 1대"
     # 2027.01+: >= 20 kW includes ~2M KRW LTE curtailment telemetry terminal
     assert strat_a["includes_curtailment_equipment"] is True
     assert strat_a["exceeds_100kw_tier"] is False
 
-    # Strategy B packs significantly more than 140 modules (> 100 kW tier surcharge)
+    # Strategy B packs significantly more than 160 modules (> 100 kW tier surcharge)
     assert strat_b["module_count"] > STRATEGY_A_MAX_MODULES
     assert strat_b["dc_capacity_kw"] > 100.0
     assert strat_b["includes_curtailment_equipment"] is True
@@ -111,8 +114,8 @@ def test_narrow_parcel_zero_modules_defense():
     assert res["strategy_b"] is None
 
 
-def test_small_parcel_under_90kw_flag():
-    """A ~400 sqm parcel (20m x 20m) fits < 140 modules -> is_under_90kw_parcel=True, A == B."""
+def test_small_parcel_under_100kw_flag():
+    """A ~400 sqm parcel (20m x 20m) fits < 160 modules -> is_under_100kw_parcel=True, A == B."""
     ox, oy = 171000.0, 93500.0
     small_sq = [
         (ox, oy),
@@ -125,7 +128,7 @@ def test_small_parcel_under_90kw_flag():
 
     res = pack_solar_modules_in_parcel(geojson, boundary_setback_m=1.5)
     assert res["feasible"] is True
-    assert res["is_under_90kw_parcel"] is True
+    assert res["is_under_100kw_parcel"] is True
     assert res["strategy_a"]["module_count"] == res["strategy_b"]["module_count"]
     assert 1 <= res["strategy_a"]["module_count"] <= STRATEGY_A_MAX_MODULES
 
@@ -201,6 +204,11 @@ def test_2l_array_geometry_and_string_alignment():
     assert a140["aligned_module_count"] == 140
     assert a140["string_spec_label"] == "14직렬 × 10스트링"
     assert a140["trimmed_orphan_modules"] == 0
+
+    a160 = align_modules_to_inverter_strings(160)
+    assert a160["aligned_module_count"] == 160
+    assert a160["string_spec_label"] == "16직렬 × 10스트링"
+    assert a160["trimmed_orphan_modules"] == 0
 
     a386 = align_modules_to_inverter_strings(386)
     assert a386["aligned_module_count"] == 384

@@ -1,8 +1,11 @@
 """
 SolarTwin JEJU - Google ADK 2.16.0 Multi-Agent Collaboration Graph
 Implements:
-- Design Agent, Business Agent, Policy RAG Agent, Diagnosis Agent, and Regulatory Verifier Agent
-  using Gemini 3.8 Flash on Vertex AI (location="global")
+- 2-tier Vertex AI model routing (location="global"):
+  * Fast summarization/tool agents (design_agent, business_agent, policy_rag_agent):
+    gemini-3.5-flash-lite (thinking_level="low") for low-latency SSE streaming
+  * Verification & diagnostic reasoning agents (regulatory_verifier_agent, diagnosis_agent):
+    gemini-3.8-flash (regulatory_verifier_agent uses thinking_level="low" + daily cache)
 - Scenario A: design_agent -> Parallel[business_agent, policy_rag_agent] -> regulatory_verifier_agent -> validator
 - Scenario B: diagnosis_agent -> Parallel[business_agent, design_agent] -> validator
 - SSE Event Generator for real-time frontend streaming with daily grounding cache and deterministic fallback
@@ -39,10 +42,17 @@ from backend.agents.validator import validate_agent_execution
 
 logger = logging.getLogger(__name__)
 
-# Vertex AI Settings
+# Vertex AI Settings (2-tier routing: heavy reasoning/grounding vs fast tool summarization)
 VERTEX_LOCATION = "global"
 VERTEX_MODEL = "gemini-3.8-flash"
 VERTEX_FAST_MODEL = "gemini-3.5-flash-lite"
+VERTEX_MODEL_ROUTING: Dict[str, str] = {
+    "design_agent": VERTEX_FAST_MODEL,
+    "business_agent": VERTEX_FAST_MODEL,
+    "policy_rag_agent": VERTEX_FAST_MODEL,
+    "regulatory_verifier_agent": VERTEX_MODEL,
+    "diagnosis_agent": VERTEX_MODEL,
+}
 FAST_GEN_CONFIG = types.GenerateContentConfig(
     thinking_config=types.ThinkingConfig(thinking_level="low")
 )
@@ -118,7 +128,7 @@ def build_agents(
             "1. In investment reviews (scenario_a), call analyze_jeju_financial_feasibility_tool (passing jimok when provided, omitting rec_weight unless overridden so exact RPS tiers apply) and write ONLY concise Korean bullet-point financial commentary (6-10 lines; DO NOT repeat a 0%/5%/10% Markdown table because the report UI already displays it). Add inline markers [[cite:market_smp_jeju]] and [[cite:market_rec_spot]] when stating market price assumptions.\n"
             "2. In operational diagnosis (scenario_b), call calculate_operational_loss_revenue_tool for exact revenue loss in KRW.\n"
             "3. Enforce Jeju market rules: Unit price = SMP + (REC/1000 * REC_weight). Never double-count PPA. Clearly separate 20-year cumulative net profit from discounted NPV(5%), mention the 2027 contract market transition context, and briefly list omitted landowner costs (농지보전부담금/토지 기회비용/세금/인버터 교체비/한전 연계비).\n"
-            "4. FORMATTING: Write plain Korean and standard Markdown tables only. NEVER use LaTeX math syntax ($...$, $$...$$, \\text{}, \\frac{}) or raw URLs, and DO NOT repeat monthly kWh tables or permitting checklists."
+            "4. FORMATTING: Write plain Korean bullet points only without LaTeX math syntax ($...$, $$...$$, \\text{}, \\frac{}) or raw URLs, and DO NOT repeat monthly kWh tables or permitting checklists."
         ),
         tools=[analyze_jeju_financial_feasibility_tool, calculate_operational_loss_revenue_tool]
     )
@@ -141,7 +151,7 @@ def build_agents(
 
     regulatory_verifier_agent = LlmAgent(
         name="regulatory_verifier_agent",
-        model=agent_fast_model,
+        model=gemini_model,
         generate_content_config=FAST_GEN_CONFIG,
         instruction=(
             "You are the Regulatory & Power-Market Freshness Verifier Agent for 제주해봄 (Jeju Haebom).\n"
@@ -179,10 +189,15 @@ def build_agents(
     }
 
 
-def build_scenario_workflow(scenario: str, gemini_model: Gemini) -> Any:
+def build_scenario_workflow(
+    scenario: str,
+    gemini_model: Optional[Gemini] = None,
+    fast_model: Optional[Gemini] = None,
+) -> Any:
     """Builds a fresh ADK 2.x multi-agent workflow for the requested scenario."""
-    agents = build_agents(gemini_model)
-    
+    resolved_gemini = gemini_model or create_gemini_model()
+    agents = build_agents(resolved_gemini, fast_model=fast_model)
+
     if scenario == "scenario_a":
         return SequentialAgent(
             name="scenario_a_investment_workflow",
@@ -190,10 +205,10 @@ def build_scenario_workflow(scenario: str, gemini_model: Gemini) -> Any:
                 agents["design_agent"],
                 ParallelAgent(
                     name="parallel_finance_and_policy_rag",
-                    sub_agents=[agents["business_agent"], agents["policy_rag_agent"]]
+                    sub_agents=[agents["business_agent"], agents["policy_rag_agent"]],
                 ),
                 agents["regulatory_verifier_agent"],
-            ]
+            ],
         )
     else:  # scenario_b
         return SequentialAgent(
@@ -202,9 +217,9 @@ def build_scenario_workflow(scenario: str, gemini_model: Gemini) -> Any:
                 agents["diagnosis_agent"],
                 ParallelAgent(
                     name="parallel_biz_design_analysis",
-                    sub_agents=[agents["business_agent"], agents["design_agent"]]
-                )
-            ]
+                    sub_agents=[agents["business_agent"], agents["design_agent"]],
+                ),
+            ],
         )
 
 

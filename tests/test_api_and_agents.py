@@ -23,14 +23,17 @@ def client():
 
 
 def test_api_health(client):
-    """Test health check returns ADK 2.16.0 and Gemini 3.8 Flash configuration."""
+    """Test health check returns ADK 2.16.0 and 2-tier Vertex AI Gemini configuration."""
     response = client.get("/api/health")
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "ok"
     assert data["adk_version"] == "2.16.0"
     assert data["vertex_ai"]["model"] == "gemini-3.8-flash"
+    assert data["vertex_ai"]["fast_model"] == "gemini-3.5-flash-lite"
     assert data["vertex_ai"]["location"] == "global"
+    assert data["vertex_ai"]["routing"]["regulatory_verifier_agent"] == "gemini-3.8-flash"
+    assert data["vertex_ai"]["routing"]["business_agent"] == "gemini-3.5-flash-lite"
     assert data["bigquery"]["project"] == "iceu-548"
     assert data["bigquery"]["dataset"] == "solartwin_jeju_agy"
 

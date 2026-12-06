@@ -215,7 +215,7 @@ class ParcelPackResponse(BaseModel):
     nearest_weather: NearestWeatherInfo
     feasible: bool
     infeasible_reason: Optional[str] = None
-    is_under_90kw_parcel: bool
+    is_under_100kw_parcel: bool
     boundary_setback_m: float
     tilt_deg: float
     azimuth_deg: float

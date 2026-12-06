@@ -108,8 +108,11 @@ def test_validator_and_parallel_scenario_a_graph():
     workflow = build_scenario_workflow("scenario_a", create_gemini_model())
     assert len(workflow.sub_agents) == 3
     assert workflow.sub_agents[0].name == "design_agent"
+    assert workflow.sub_agents[0].model.model == "gemini-3.5-flash-lite"
     assert len(workflow.sub_agents[1].sub_agents) == 2
+    assert all(a.model.model == "gemini-3.5-flash-lite" for a in workflow.sub_agents[1].sub_agents)
     assert workflow.sub_agents[2].name == "regulatory_verifier_agent"
+    assert workflow.sub_agents[2].model.model == "gemini-3.8-flash"
 
     policy_res = search_jeju_solar_policy_rag_tool(
         query="제주 태양광 출력제어 인허가 계약시장",

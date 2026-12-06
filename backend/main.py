@@ -64,14 +64,20 @@ from backend.tools.solar_tools import (
     BQ_DATASET,
     PARQUET_CLEAN_PATH
 )
-from backend.agents.workflow import stream_agent_workflow, VERTEX_MODEL, VERTEX_LOCATION
+from backend.agents.workflow import (
+    stream_agent_workflow,
+    VERTEX_MODEL,
+    VERTEX_FAST_MODEL,
+    VERTEX_LOCATION,
+    VERTEX_MODEL_ROUTING,
+)
 
 # Configure Logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("solartwin_api")
 
 app = FastAPI(
-    title="SolarTwin JEJU API",
+    title="제주해봄 API",
     version="0.1.0",
     description="제주 특화 태양광 AI 디지털 트윈 백엔드 (FastAPI + Google ADK 2.16.0 + BigQuery ML + Vertex AI)"
 )
@@ -103,7 +109,9 @@ def get_health() -> Dict[str, Any]:
         "adk_version": "2.16.0",
         "vertex_ai": {
             "model": VERTEX_MODEL,
-            "location": VERTEX_LOCATION
+            "fast_model": VERTEX_FAST_MODEL,
+            "location": VERTEX_LOCATION,
+            "routing": VERTEX_MODEL_ROUTING,
         },
         "bigquery": {
             "project": GCP_PROJECT,
@@ -415,7 +423,7 @@ def api_pack_parcel(pnu: str, req: Optional[ParcelPackRequest] = None) -> Parcel
             rec_weight=rec_a,
         )
 
-        if pack_res["is_under_90kw_parcel"]:
+        if pack_res["is_under_100kw_parcel"]:
             sim_b = sim_a
         else:
             sim_b = _run_simulation_core(
@@ -441,7 +449,7 @@ def api_pack_parcel(pnu: str, req: Optional[ParcelPackRequest] = None) -> Parcel
         nearest_weather=NearestWeatherInfo(**nearest_weather),
         feasible=pack_res["feasible"],
         infeasible_reason=pack_res["infeasible_reason"],
-        is_under_90kw_parcel=pack_res["is_under_90kw_parcel"],
+        is_under_100kw_parcel=pack_res["is_under_100kw_parcel"],
         boundary_setback_m=pack_res["boundary_setback_m"],
         tilt_deg=pack_res["tilt_deg"],
         azimuth_deg=pack_res["azimuth_deg"],
