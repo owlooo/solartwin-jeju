@@ -1,4 +1,4 @@
-# SolarTwin JEJU - API Specifications & Contracts
+# 제주해봄 (SolarTwin JEJU) - API Specifications & Contracts
 
 실제 운영 중인 FastAPI 백엔드([backend/main.py](../backend/main.py)) 및 Pydantic 스키마([backend/schemas/contracts.py](../backend/schemas/contracts.py)) 기준 API 명세입니다.
 
@@ -7,7 +7,7 @@
 ## 1. Health & Presets
 
 ### `GET /api/health`
-서비스 상태, ADK 버전(`2.16.0`), Vertex AI(`gemini-3.8-flash`, `global`), BigQuery(`iceu-548.solartwin_jeju_agy`) 설정을 반환합니다.
+서비스 상태, ADK 버전(`2.16.0`), Vertex AI 2티어 모델 설정(`model: gemini-3.8-flash`, `fast_model: gemini-3.5-flash-lite`, `routing`, `location: global`), BigQuery(`iceu-548.solartwin_jeju_agy`) 설정을 반환합니다.
 
 ### `GET /api/presets`
 대표 3개 제주 프리셋(`jeju_gyorae`, `jeju_haengwon`, `jeju_susan`)과 기본 시장 가정(`smp_krw_per_kwh=137`, `rec_krw_per_rec=73000`, `rec_weight=1.2`, `discount_rate=0.05`, `project_years=20`)을 반환합니다.
@@ -33,8 +33,8 @@ BigQuery GIS `jeju_parcels` 테이블에서 `geom` 컬럼을 제외하고 주소
 ```
 **Response (`ParcelPackResponse`)**:
 - `parcel`, `parcel_geojson`, `usable_polygon_geojson`, `nearest_weather` (9개 제주 권역 중 최근접 기상/지형음영 매칭)
-- `feasible`, `infeasible_reason`, `is_under_90kw_parcel`, `row_pitch_m`
-- `packing_a` (소규모 효율형 ≤140장 / 87.5kW ≤ 100kW 우대), `packing_b` (최대 수익형 · 20kW+ LTE 원격제어 ~200만 원 + >100kW 수전·안전관리 증분 반영)
+- `feasible`, `infeasible_reason`, `is_under_100kw_parcel`, `row_pitch_m`
+- `packing_a` (소규모 효율형 ≤160장 / 100.0kW DC · 16직렬×10스트링 · 100kW×1대 인버터 · 100kW 이하 우대), `packing_b` (최대 수익형 · 2L 어레이 및 스트링 정렬 + 20kW+ LTE 원격제어 ~200만 원 + >100kW 수전·안전관리 증분 반영)
 - `simulation_a`, `simulation_b` (`PhysicalSimulationResponse`: 14% 손실·지형 음영·RPS 구간별 REC 가중치·0/5/10% 출력제어 재무 포함)
 
 ---
@@ -78,7 +78,7 @@ BigQuery GIS `jeju_parcels` 테이블에서 `geom` 컬럼을 제외하고 주소
 ## 5. Multi-Agent Collaboration Graph (SSE Streaming)
 
 ### `POST /api/agents/analyze/stream`
-Google ADK 2.16.0 + Vertex AI(`gemini-3.8-flash`, `location="global"`) 워크플로우를 실행하고 `text/event-stream`으로 스트리밍합니다.
+Google ADK 2.16.0 + Vertex AI(`location="global"`, 2티어 라우팅: `design/business/policy_rag`는 `gemini-3.5-flash-lite`, `regulatory_verifier/diagnosis`는 `gemini-3.8-flash`) 워크플로우를 실행하고 `text/event-stream`으로 스트리밍합니다.
 - **`scenario_a` (메인 UI · 토지주 투자 검토)**: `design_agent` (`custom_lat`/`custom_lon` 필지 중심좌표 동기화) → `ParallelAgent[business_agent, policy_rag_agent]` → `regulatory_verifier_agent` (`google_search` 현행성 교차검증 + 일 단위 캐시) → `validator` (9항목 감사)
 - **`scenario_b` (백엔드 확장 · 운영 이상진단)**: `diagnosis_agent` → `ParallelAgent[business_agent, design_agent]` → `validator`
 - `shared_state.citations`: 정책 문서, 시장·물리 가정(`ASSUMPTION_CITATIONS`), 실시간 웹 그라운딩 URL(`web_grounding_*`)을 통합 관리하며, 본문 `[[cite:id]]` 마커와 1:1 매핑됩니다.

@@ -15,7 +15,7 @@
 ## 2. Architecture
 - **Frontend**: React, TypeScript, Leaflet (Canvas), Recharts, Motion (`motion/react`), Tailwind CSS
 - **Backend**: FastAPI, Pydantic, SSE Streaming
-- **Agent/LLM**: Google ADK 2.x Graph Workflow, Vertex AI (`location="global"`, `gemini-3.8-flash`)
+- **Agent/LLM**: Google ADK 2.x Graph Workflow, Vertex AI (`location="global"`, 2-tier routing: `gemini-3.8-flash` for verification/diagnosis + `gemini-3.5-flash-lite` for fast tool summarization)
 - **Data/ML**: BigQuery, BQML XGBoost, Managed BigQuery MCP (or Python BQ Function Tool)
 - **Engines**: pvlib, pvanalytics, numpy-financial
 - **Deployment**: Single Docker container (FastAPI serving React static build) on Google Cloud Run
