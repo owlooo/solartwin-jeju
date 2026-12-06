@@ -192,6 +192,47 @@ def _geom_to_geojson_4326(geom_5186) -> Dict[str, Any]:
     return mapping(g_4326)
 
 
+def select_standard_inverter_spec(dc_kw: float) -> Dict[str, Any]:
+    """Selects a commercial integer-rated Korean string inverter specification for a given DC capacity."""
+    if dc_kw <= 0:
+        return {
+            "inverter_unit_kw": 0,
+            "inverter_count": 0,
+            "inverter_ac_kw": 0.0,
+            "inverter_spec_label": "-",
+        }
+
+    if dc_kw <= 100.0:
+        unit = next((u for u in (3, 5, 10, 20, 30, 50, 60, 75, 100) if u >= dc_kw), 100)
+        count = 1
+    else:
+        best_score: Optional[Tuple[int, int, float]] = None
+        best_spec: Optional[Tuple[int, int]] = None
+        for cand_unit in (100, 125, 75, 50):
+            base_count = max(1, round(dc_kw / (cand_unit * 1.08)))
+            for delta in (-1, 0, 1):
+                cand_count = max(1, base_count + delta)
+                ratio = dc_kw / (cand_unit * cand_count)
+                if 0.95 <= ratio <= 1.15:
+                    score = (cand_count, 0 if cand_unit == 100 else 1, abs(ratio - 1.08))
+                    if best_score is None or score < best_score:
+                        best_score = score
+                        best_spec = (cand_unit, cand_count)
+        if best_spec is not None:
+            unit, count = best_spec
+        else:
+            unit = 100
+            count = max(1, math.ceil(dc_kw / 115.0))
+
+    ac_kw = float(unit * count)
+    return {
+        "inverter_unit_kw": int(unit),
+        "inverter_count": int(count),
+        "inverter_ac_kw": ac_kw,
+        "inverter_spec_label": f"{unit}kW × {count}대",
+    }
+
+
 def _build_strategy_summary(
     rects_5186: List[Polygon],
     parcel_area_sqm: float,
@@ -200,7 +241,7 @@ def _build_strategy_summary(
 ) -> Dict[str, Any]:
     count = len(rects_5186)
     dc_kw = round((count * module_watt) / 1000.0, 2)
-    inverter_ac_kw = dc_kw
+    inv = select_standard_inverter_spec(dc_kw)
     occupied_sqm = round(min(parcel_area_sqm, count * effective_area_per_module_sqm), 2)
     idle_sqm = round(max(0.0, parcel_area_sqm - occupied_sqm), 2)
     occupied_pct = round((occupied_sqm / parcel_area_sqm) * 100.0, 1) if parcel_area_sqm > 0 else 0.0
@@ -211,7 +252,10 @@ def _build_strategy_summary(
         "module_count": count,
         "module_watt": module_watt,
         "dc_capacity_kw": dc_kw,
-        "inverter_ac_kw": inverter_ac_kw,
+        "inverter_ac_kw": inv["inverter_ac_kw"],
+        "inverter_unit_kw": inv["inverter_unit_kw"],
+        "inverter_count": inv["inverter_count"],
+        "inverter_spec_label": inv["inverter_spec_label"],
         "occupied_area_sqm": occupied_sqm,
         "occupied_area_pct": occupied_pct,
         "idle_area_sqm": idle_sqm,

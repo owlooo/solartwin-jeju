@@ -20,6 +20,7 @@ from backend.engines.parcel_packing import (
     estimate_realistic_solar_costs,
     find_nearest_jeju_weather_preset,
     pack_solar_modules_in_parcel,
+    select_standard_inverter_spec,
 )
 
 _TO_4326 = Transformer.from_crs("EPSG:5186", "EPSG:4326", always_xy=True)
@@ -172,3 +173,22 @@ def test_row_pitch_increases_with_tilt():
     p25 = compute_row_pitch_m(25.0)
     p35 = compute_row_pitch_m(35.0)
     assert p15["row_pitch_m"] < p25["row_pitch_m"] < p35["row_pitch_m"]
+
+
+def test_standard_inverter_spec_selection():
+    """Verify commercial integer-rated inverter selection and unit x count labeling."""
+    s_87 = select_standard_inverter_spec(87.5)
+    assert s_87["inverter_ac_kw"] == 100.0
+    assert s_87["inverter_spec_label"] == "100kW × 1대"
+
+    s_222 = select_standard_inverter_spec(222.5)
+    assert s_222["inverter_ac_kw"] == 200.0
+    assert s_222["inverter_spec_label"] == "100kW × 2대"
+
+    s_18 = select_standard_inverter_spec(18.75)
+    assert s_18["inverter_ac_kw"] == 20.0
+    assert s_18["inverter_spec_label"] == "20kW × 1대"
+
+    s_zero = select_standard_inverter_spec(0.0)
+    assert s_zero["inverter_ac_kw"] == 0.0
+    assert s_zero["inverter_count"] == 0
